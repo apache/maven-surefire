@@ -72,7 +72,7 @@ public class SurefireMojo extends AbstractSurefireMojo implements SurefireReport
      * <code>**{@literal /}${test}.java</code>, so you can just type {@code -Dtest=MyTest} to run a single test called
      * "foo/MyTest.java". The test patterns prefixed with a <em>!</em> will be excluded.
      * <br>
-     * This parameter overrides the parameter {@code includes}, {@code excludes}.
+     * This parameter overrides {@code includes}, {@code excludes}, {@code includesFile} and {@code excludesFile}.
      * <br>
      * Since 2.7.3, you can execute a limited number of methods in the test by adding <i>#myMethod</i> or
      * <i>#my*ethod</i>. For example, {@code -Dtest=MyTest#myMethod}. This is supported for junit 4.x and TestNg.<br>
@@ -196,11 +196,14 @@ public class SurefireMojo extends AbstractSurefireMojo implements SurefireReport
      * </code></pre>
      * Each include item may also contain a comma-separated sub-list of items, which will be treated as multiple
      * {@literal <include>} entries.<br>
-     * Since 2.19 a complex syntax is supported in one parameter (JUnit 4, JUnit 4.7+, TestNG):
+     * Since 2.19 a complex syntax is supported in one parameter:
      * <pre><code>
      * {@literal <include>}%regex[.*[Cat|Dog].*], Basic????, !Unstable*{@literal </include>}
      * {@literal <include>}%regex[.*[Cat|Dog].*], !%regex[pkg.*Slow.*.class], pkg{@literal /}**{@literal /}*Fast*.java{@literal </include>}
      * </code></pre>
+     * <br>
+     * Method filters like <i>pkg{@literal /}SomeTest#testMethod</i> are not allowed here, use {@code includesFile}
+     * or {@code test} instead.
      * <br>
      * <br>
      * <b>Notice that</b> these values are relative to the directory containing generated test classes of the project
@@ -224,9 +227,15 @@ public class SurefireMojo extends AbstractSurefireMojo implements SurefireReport
      * <br>
      * Each exclude item may also contain a comma-separated sub-list of items, which will be treated as multiple
      * {@literal <exclude>} entries.<br>
-     * Since 2.19 a complex syntax is supported in one parameter (JUnit 4, JUnit 4.7+, TestNG):
+     * Since 2.19 a complex syntax is supported in one parameter:
      * <pre><code>
      * {@literal <exclude>}%regex[pkg.*Slow.*.class], Unstable*{@literal </exclude>}
+     * </code></pre>
+     * <br>
+     * Since 3.6.2, you can also exclude test methods, with the same syntax as the {@code test} parameter. The rest
+     * of the class still runs:
+     * <pre><code>
+     * {@literal <exclude>}pkg{@literal /}SomeTest#testMethod, **{@literal /}*Test#testSlow*{@literal </exclude>}
      * </code></pre>
      * <br>
      * <b>Notice that</b> these values are relative to the directory containing generated test classes of the project
@@ -280,6 +289,21 @@ public class SurefireMojo extends AbstractSurefireMojo implements SurefireReport
      */
     @Parameter(property = "surefire.rerunFailingTestsCount", defaultValue = "0")
     private int rerunFailingTestsCount;
+
+    /**
+     * Runs only the tests that failed in the last run, e.g. {@code mvn test -Dsurefire.runLastFailed}.
+     * <br>
+     * It reads the XML reports of the last run, so don't run {@code clean} in between. It runs the tests that
+     * failed or had an error, and the test classes that didn't finish because the last run stopped early
+     * (fork crash, timeout, Maven killed). If nothing failed, no tests run. If there are no reports, all tests run.
+     * <br>
+     * Unlike {@code rerunFailingTestsCount}, which retries failing tests right away in the same run, this works
+     * across runs. The {@code test} parameter, includes and excludes still apply.
+     *
+     * @since 3.6.2
+     */
+    @Parameter(property = "surefire.runLastFailed", defaultValue = "false")
+    private boolean runLastFailed;
 
     /**
      * Set this to a value greater than 0 to fail the whole test set if the cumulative number of flakes reaches
@@ -373,6 +397,8 @@ public class SurefireMojo extends AbstractSurefireMojo implements SurefireReport
      * <pre><code>
      * pkg.SomeTest#testMethod
      * </code></pre>
+     * <br>
+     * This file is ignored when the {@code test} parameter is set.
      *
      * @since 2.13
      */
@@ -392,6 +418,8 @@ public class SurefireMojo extends AbstractSurefireMojo implements SurefireReport
      * <pre><code>
      * pkg.SomeTest#testMethod
      * </code></pre>
+     * <br>
+     * This file is ignored when the {@code test} parameter is set.
      *
      * @since 2.13
      */
@@ -542,6 +570,15 @@ public class SurefireMojo extends AbstractSurefireMojo implements SurefireReport
     @Override
     protected int getRerunFailingTestsCount() {
         return rerunFailingTestsCount;
+    }
+
+    @Override
+    protected boolean isRunLastFailed() {
+        return runLastFailed;
+    }
+
+    public void setRunLastFailed(boolean runLastFailed) {
+        this.runLastFailed = runLastFailed;
     }
 
     @Override
