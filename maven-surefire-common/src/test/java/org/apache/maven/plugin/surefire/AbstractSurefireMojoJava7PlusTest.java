@@ -580,7 +580,8 @@ public class AbstractSurefireMojoJava7PlusTest {
         Artifact commonsPom = new DefaultArtifact(
                 "org.junit.platform", "junit-platform-commons", createFromVersion("1"), "test", "pom", "", handler);
         commonsPom.setFile(mockFile("junit-platform-commons.pom"));
-        ProviderInfo pomOnly = mojo.newShadefireProviderInfo(new TestClassPath(singleton(commonsPom), null, null, null));
+        ProviderInfo pomOnly =
+                mojo.newShadefireProviderInfo(new TestClassPath(singleton(commonsPom), null, null, null));
         assertThat(pomOnly.getJpmsArguments(requirements)).isEmpty();
         assertThat(withCommons.getJpmsArguments(new ProviderRequirements(true, true, false)))
                 .isEmpty();
