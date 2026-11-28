@@ -49,6 +49,7 @@ import org.apache.maven.artifact.handler.DefaultArtifactHandler;
 import org.apache.maven.artifact.versioning.VersionRange;
 import org.apache.maven.execution.MavenSession;
 import org.apache.maven.model.Dependency;
+import org.apache.maven.model.Exclusion;
 import org.apache.maven.model.Model;
 import org.apache.maven.model.Plugin;
 import org.apache.maven.plugin.MojoFailureException;
@@ -2856,6 +2857,99 @@ public class AbstractSurefireMojoTest {
                         Assertions.entry("userProperties1", "source3"),
                         Assertions.entry("localRepository", "local/repository/path"),
                         Assertions.entry("basedir", new File("target").getAbsolutePath()));
+    }
+
+    @Test
+    public void shouldNotSkipWhenOnlyIncludesFileExcludesFileExtraDependenciesOrToolchainChange() {
+        Mojo plugin = new Mojo() {
+            @Override
+            public String getLocalRepositoryPath() {
+                return "local/repository/path";
+            }
+        };
+        plugin.setLogger(mock(Logger.class));
+        plugin.setProjectArtifactMap(new LinkedHashMap<>());
+        Artifact projectArtifact = plugin.getMojoArtifact();
+        MavenProject project = mock(MavenProject.class);
+        when(project.getArtifact()).thenReturn(projectArtifact);
+        plugin.setProject(project);
+        plugin.setPluginContext(new HashMap<>());
+
+        assertThat(plugin.hasExecutedBefore()).isFalse();
+        assertThat(plugin.hasExecutedBefore()).isTrue();
+
+        // each change gives a configuration that has not run yet
+        plugin.setIncludesFile(new File("a-includes.txt"));
+        assertThat(plugin.hasExecutedBefore()).isFalse();
+
+        plugin.setExcludesFile(new File("excludes.txt"));
+        assertThat(plugin.hasExecutedBefore()).isFalse();
+
+        Dependency dependency = new Dependency();
+        dependency.setGroupId("g");
+        dependency.setArtifactId("a");
+        dependency.setVersion("1");
+        setInternalState(plugin, "additionalClasspathDependencies", singletonList(dependency));
+        assertThat(plugin.hasExecutedBefore()).isFalse();
+
+        plugin.setJdkToolchain(singletonMap("version", "11"));
+        assertThat(plugin.hasExecutedBefore()).isFalse();
+
+        assertThat(plugin.hasExecutedBefore()).isTrue();
+    }
+
+    @Test
+    public void shouldNotSkipWhenOnlyExtraDependencyClassifierChanges() {
+        Mojo plugin = newChecksumMojo();
+
+        setInternalState(plugin, "additionalClasspathDependencies", singletonList(newDependency()));
+        assertThat(plugin.hasExecutedBefore()).isFalse();
+
+        Dependency withClassifier = newDependency();
+        withClassifier.setClassifier("tests");
+        setInternalState(plugin, "additionalClasspathDependencies", singletonList(withClassifier));
+        assertThat(plugin.hasExecutedBefore()).isFalse();
+    }
+
+    @Test
+    public void shouldNotSkipWhenOnlyExtraDependencyExclusionsChange() {
+        Mojo plugin = newChecksumMojo();
+
+        setInternalState(plugin, "additionalClasspathDependencies", singletonList(newDependency()));
+        assertThat(plugin.hasExecutedBefore()).isFalse();
+
+        Exclusion exclusion = new Exclusion();
+        exclusion.setGroupId("x");
+        exclusion.setArtifactId("y");
+        Dependency withExclusion = newDependency();
+        withExclusion.addExclusion(exclusion);
+        setInternalState(plugin, "additionalClasspathDependencies", singletonList(withExclusion));
+        assertThat(plugin.hasExecutedBefore()).isFalse();
+    }
+
+    private static Mojo newChecksumMojo() {
+        Mojo plugin = new Mojo() {
+            @Override
+            public String getLocalRepositoryPath() {
+                return "local/repository/path";
+            }
+        };
+        plugin.setLogger(mock(Logger.class));
+        plugin.setProjectArtifactMap(new LinkedHashMap<>());
+        Artifact projectArtifact = plugin.getMojoArtifact();
+        MavenProject project = mock(MavenProject.class);
+        when(project.getArtifact()).thenReturn(projectArtifact);
+        plugin.setProject(project);
+        plugin.setPluginContext(new HashMap<>());
+        return plugin;
+    }
+
+    private static Dependency newDependency() {
+        Dependency dependency = new Dependency();
+        dependency.setGroupId("g");
+        dependency.setArtifactId("a");
+        dependency.setVersion("1");
+        return dependency;
     }
 
     @SuppressWarnings("unchecked")
