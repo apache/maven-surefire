@@ -36,6 +36,8 @@ public class StatisticsReporter {
 
     private final File dataFile;
 
+    private boolean hasNewResults;
+
     public StatisticsReporter(File dataFile) {
         this(dataFile, fromFile(dataFile), new RunEntryStatisticsMap());
     }
@@ -47,6 +49,17 @@ public class StatisticsReporter {
     }
 
     public synchronized void testSetCompleted() {
+        hasNewResults = true;
+    }
+
+    /**
+     * Writes the statistics file once all the forks are done. Rewriting it after each test class
+     * got slow with thousands of classes.
+     */
+    public synchronized void runCompleted() {
+        if (!hasNewResults) {
+            return;
+        }
         try {
             newResults.serialize(dataFile);
         } catch (IOException e) {

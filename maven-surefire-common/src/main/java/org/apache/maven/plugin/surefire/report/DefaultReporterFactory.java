@@ -166,6 +166,13 @@ public class DefaultReporterFactory implements ReporterFactory, ReportsMerger {
         for (TestSetRunListener listener : listeners) {
             listener.close();
         }
+        try {
+            createStatisticsReporter().runCompleted();
+        } catch (RuntimeException e) {
+            // the file only helps runOrder=balanced/failedfirst, not worth failing the build or skipping the cleanup
+            consoleLogger.warning("Could not write the run order statistics file "
+                    + reportConfiguration.getStatisticsFile() + ": " + e.getMessage());
+        }
         return globalStats.getRunResult();
     }
 
