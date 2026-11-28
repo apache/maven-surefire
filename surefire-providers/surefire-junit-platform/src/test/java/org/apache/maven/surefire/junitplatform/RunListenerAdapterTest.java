@@ -50,6 +50,7 @@ import org.junit.platform.engine.UniqueId;
 import org.junit.platform.engine.reporting.OutputDirectoryProvider;
 import org.junit.platform.engine.support.descriptor.AbstractTestDescriptor;
 import org.junit.platform.engine.support.descriptor.ClassSource;
+import org.junit.platform.engine.support.descriptor.ClasspathResourceSource;
 import org.junit.platform.engine.support.descriptor.EngineDescriptor;
 import org.junit.platform.engine.support.descriptor.MethodSource;
 import org.junit.platform.launcher.TestIdentifier;
@@ -898,6 +899,31 @@ public class RunListenerAdapterTest {
     }
 
     @Test
+    public void classFailingAfterItsOnlyTestFailedIsAnInitializationError() throws Exception {
+        // like an @AfterAll that fails because the failed test left a mess behind
+        EngineDescriptor engineDescriptor = newEngineDescriptor();
+        TestDescriptor classDescriptor = newClassDescriptor();
+        TestDescriptor methodDescriptor = newMethodDescriptor();
+        engineDescriptor.addChild(classDescriptor);
+        classDescriptor.addChild(methodDescriptor);
+        adapter.testPlanExecutionStarted(
+                TestPlan.from(false, singleton(engineDescriptor), CONFIG_PARAMS, OUTPUT_DIRECTORY));
+
+        TestIdentifier classIdentifier = TestIdentifier.from(classDescriptor);
+        TestIdentifier methodIdentifier = TestIdentifier.from(methodDescriptor);
+        adapter.executionStarted(classIdentifier);
+        adapter.executionStarted(methodIdentifier);
+        adapter.executionFinished(methodIdentifier, failed(new RuntimeException("test failed")));
+        adapter.executionFinished(classIdentifier, failed(new RuntimeException("AfterAll failed")));
+
+        ArgumentCaptor<ReportEntry> errors = ArgumentCaptor.forClass(ReportEntry.class);
+        verify(listener, times(2)).testError(errors.capture());
+        assertEquals("initializationError", errors.getAllValues().get(1).getName());
+        // no test passed, so the class is rerun, and its @AfterAll can still turn out to be a flake
+        assertThat(adapter.getFailures().keySet()).contains(classIdentifier);
+    }
+
+    @Test
     public void notifiedWithCorrectNamesWhenContainerFailed() throws Exception {
         ArgumentCaptor<ReportEntry> entryCaptor = ArgumentCaptor.forClass(ReportEntry.class);
         TestPlan testPlan = TestPlan.from(
@@ -1053,6 +1079,61 @@ public class RunListenerAdapterTest {
         inOrder.verifyNoMoreInteractions();
         assertThat(error.getValue().getSourceName()).isEqualTo(MyTestClass.class.getName());
         assertThat(error.getValue().getName()).isEqualTo("initializationError");
+    }
+
+    @Test
+    public void nestedClassFailingAfterAPassingOuterTestIsAnInitializationError() throws Exception {
+        EngineDescriptor engine = newEngineDescriptor();
+        TestDescriptor outer = newOuterClassDescriptor(engine);
+        TestDescriptor outerTest =
+                newMethodDescriptor(outer.getUniqueId().append("method", "outer"), MY_TEST_METHOD_NAME);
+        outer.addChild(outerTest);
+        TestDescriptor nested = newNestedClassDescriptor(outer);
+        nested.addChild(newMethodDescriptor(nested.getUniqueId().append("method", "inner"), MY_TEST_METHOD_NAME));
+        adapter.testPlanExecutionStarted(TestPlan.from(false, singleton(engine), CONFIG_PARAMS, OUTPUT_DIRECTORY));
+
+        adapter.executionStarted(TestIdentifier.from(engine));
+        adapter.executionStarted(TestIdentifier.from(outer));
+        adapter.executionStarted(TestIdentifier.from(outerTest));
+        adapter.executionFinished(TestIdentifier.from(outerTest), successful());
+        adapter.executionStarted(TestIdentifier.from(nested));
+        adapter.executionFinished(TestIdentifier.from(nested), failed(new RuntimeException("BeforeAll failed")));
+        adapter.executionFinished(TestIdentifier.from(outer), successful());
+
+        ArgumentCaptor<ReportEntry> error = ArgumentCaptor.forClass(ReportEntry.class);
+        verify(listener).testError(error.capture());
+        assertThat(error.getValue().getName()).isEqualTo("initializationError");
+        // the outer test passed, but the nested class never ran its tests, so it must be rerun
+        assertThat(adapter.getFailures().keySet())
+                .extracting(TestIdentifier::getUniqueId)
+                .containsExactly(nested.getUniqueId().toString());
+    }
+
+    @Test
+    public void testWithNoClassOfItsOwnInsideANestedClassNamesThatClass() throws Exception {
+        // like dynamic tests with a classpath: source, from a @TestFactory
+        EngineDescriptor engine = newEngineDescriptor();
+        TestDescriptor outer = newOuterClassDescriptor(engine);
+        TestDescriptor outerCase = newResourceTest(outer, "outer.json");
+        TestDescriptor nested = newNestedClassDescriptor(outer);
+        TestDescriptor nestedCase = newResourceTest(nested, "nested.json");
+        adapter.testPlanExecutionStarted(TestPlan.from(false, singleton(engine), CONFIG_PARAMS, OUTPUT_DIRECTORY));
+
+        adapter.executionStarted(TestIdentifier.from(engine));
+        adapter.executionStarted(TestIdentifier.from(outer));
+        adapter.executionStarted(TestIdentifier.from(outerCase));
+        adapter.executionFinished(TestIdentifier.from(outerCase), successful());
+        adapter.executionStarted(TestIdentifier.from(nested));
+        adapter.executionStarted(TestIdentifier.from(nestedCase));
+        adapter.executionFinished(TestIdentifier.from(nestedCase), successful());
+
+        ArgumentCaptor<ReportEntry> passed = ArgumentCaptor.forClass(ReportEntry.class);
+        verify(listener, times(2)).testSucceeded(passed.capture());
+        // a top-level class keeps its report as it was
+        assertThat(passed.getAllValues().get(0).getSourceQualifiedName()).isNull();
+        // a passing test of the nested class shows that its @BeforeAll passed
+        assertThat(passed.getAllValues().get(1).getSourceName()).isEqualTo(MyTestClass.class.getName());
+        assertThat(passed.getAllValues().get(1).getSourceQualifiedName()).isEqualTo(MyNestedTestClass.class.getName());
     }
 
     @Test
@@ -1391,6 +1472,21 @@ public class RunListenerAdapterTest {
                 MyNestedTestClass.class);
         outer.addChild(nested);
         return nested;
+    }
+
+    private static TestDescriptor newResourceTest(TestDescriptor parent, String resource) {
+        TestDescriptor test =
+                new AbstractTestDescriptor(
+                        parent.getUniqueId().append("dynamic-test", resource),
+                        resource,
+                        ClasspathResourceSource.from(resource)) {
+                    @Override
+                    public Type getType() {
+                        return Type.TEST;
+                    }
+                };
+        parent.addChild(test);
+        return test;
     }
 
     private static TestDescriptor newClassContainer(UniqueId uniqueId, Class<?> testClass) {
