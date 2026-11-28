@@ -685,7 +685,6 @@ public class ForkStarter {
             if (runResult == null) {
                 runResult = reporter.getGlobalRunStatistics().getRunResult();
             }
-            forkClient.close(runResult.isTimeout());
 
             ForkedProcessTimeoutContext context = timeoutContext.get();
             if (runResult.isTimeout() && context != null) {
