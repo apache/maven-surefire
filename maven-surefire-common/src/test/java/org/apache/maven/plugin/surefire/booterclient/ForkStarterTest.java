@@ -48,6 +48,7 @@ import org.apache.maven.plugin.surefire.report.DefaultReporterFactory;
 import org.apache.maven.surefire.api.booter.Shutdown;
 import org.apache.maven.surefire.api.report.ReporterConfiguration;
 import org.apache.maven.surefire.api.report.ReporterFactoryOptions;
+import org.apache.maven.surefire.api.util.TempFileManager;
 import org.apache.maven.surefire.booter.AbstractPathConfiguration;
 import org.apache.maven.surefire.booter.ClassLoaderConfiguration;
 import org.apache.maven.surefire.booter.Classpath;
@@ -224,13 +225,18 @@ public class ForkStarterTest {
 
         ForkConfiguration forkConfiguration = mock(ForkConfiguration.class);
         when(forkConfiguration.getWorkingDirectory()).thenReturn(tmp);
-        when(forkConfiguration.getTempDirectory()).thenReturn(tmp);
+        File forkFiles = new File(tmp, "fork-files");
+        when(forkConfiguration.getTempDirectory()).thenReturn(forkFiles);
         when(forkConfiguration.getPluginPlatform()).thenReturn(new Platform());
         Commandline cli = new Commandline();
         cli.setWorkingDirectory(tmp);
         cli.setExecutable(System.getProperty("java.home") + "/bin/java");
         cli.createArg().setLine("-jar");
         cli.createArg().setLine("surefirebooter.jar");
+        forkFiles.mkdirs();
+        File booterJar = new File(forkFiles, "booter.jar");
+        booterJar.createNewFile();
+        cli.addTempFile(booterJar);
         when(forkConfiguration.createCommandLine(eq(startupConfiguration), eq(1), eq(tmp)))
                 .thenReturn(cli);
 
@@ -291,6 +297,89 @@ public class ForkStarterTest {
                 new LegacyForkNodeFactory(),
                 true);
         testLessInputStream.close();
+        // the properties files and the booter jar are gone once the fork has ended
+        assertThat(forkFiles.list()).isEmpty();
+        // and forgotten, so nothing piles up over thousands of forks, while Ctrl-C still cleans up
+        TempFileManager forkTempFiles = TempFileManager.instance(forkFiles);
+        assertThat(forkTempFiles.toString()).contains("tempFiles=0");
+        assertThat(forkTempFiles.isDeleteOnExit()).isTrue();
+    }
+
+    @Test
+    public void forkThatCannotStartDeletesItsPropertiesFiles() throws Exception {
+        ProviderConfiguration providerConfiguration = mock(ProviderConfiguration.class);
+        when(providerConfiguration.getReporterConfiguration()).thenReturn(new ReporterConfiguration(tmp, true));
+        when(providerConfiguration.getShutdown()).thenReturn(Shutdown.EXIT);
+
+        StartupConfiguration startupConfiguration = mock(StartupConfiguration.class);
+        when(startupConfiguration.getClasspathConfiguration()).thenReturn(new ClasspathConfig());
+        when(startupConfiguration.getClassLoaderConfiguration()).thenReturn(new ClassLoaderConfiguration(false, false));
+        when(startupConfiguration.getProviderClassName()).thenReturn(MainClass.class.getName());
+
+        ForkConfiguration forkConfiguration = mock(ForkConfiguration.class);
+        when(forkConfiguration.getWorkingDirectory()).thenReturn(tmp);
+        File forkFiles = new File(tmp, "fork-files-not-started");
+        when(forkConfiguration.getTempDirectory()).thenReturn(forkFiles);
+        when(forkConfiguration.getPluginPlatform()).thenReturn(new Platform());
+        // like a booter jar that can't be written
+        when(forkConfiguration.createCommandLine(eq(startupConfiguration), eq(1), eq(tmp)))
+                .thenThrow(new SurefireBooterForkException("Error creating archive file"));
+
+        StartupReportConfiguration startupReportConfiguration = new StartupReportConfiguration(
+                true,
+                true,
+                null,
+                false,
+                tmp,
+                true,
+                "",
+                null,
+                false,
+                0,
+                null,
+                null,
+                true,
+                true,
+                true,
+                false,
+                new SurefireStatelessReporter(true, "3"),
+                new SurefireConsoleOutputReporter(),
+                new SurefireStatelessTestsetInfoReporter(),
+                new ReporterFactoryOptions());
+        ConsoleLogger logger = mock(ConsoleLogger.class);
+        ForkStarter forkStarter = new ForkStarter(
+                providerConfiguration, startupConfiguration, forkConfiguration, 0, startupReportConfiguration, logger);
+        DefaultReporterFactory reporterFactory = new DefaultReporterFactory(startupReportConfiguration, logger, 1);
+
+        Class<?>[] types = {
+            Object.class,
+            PropertiesWrapper.class,
+            ForkClient.class,
+            SurefireProperties.class,
+            int.class,
+            AbstractCommandReader.class,
+            ForkNodeFactory.class,
+            boolean.class
+        };
+        TestLessInputStream testLessInputStream = new TestLessInputStreamBuilder().build();
+        assertThrows(
+                SurefireBooterForkException.class,
+                () -> invokeMethod(
+                        forkStarter,
+                        "fork",
+                        types,
+                        null,
+                        new PropertiesWrapper(Collections.<String, String>emptyMap()),
+                        new ForkClient(reporterFactory, testLessInputStream, 1),
+                        new SurefireProperties(),
+                        1,
+                        testLessInputStream,
+                        new LegacyForkNodeFactory(),
+                        true));
+        testLessInputStream.close();
+
+        // the surefire and system properties files were written, but no fork will read them
+        assertThat(forkFiles.list()).isEmpty();
     }
 
     @Test
