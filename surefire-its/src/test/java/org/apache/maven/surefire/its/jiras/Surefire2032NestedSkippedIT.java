@@ -86,4 +86,70 @@ public class Surefire2032NestedSkippedIT extends SurefireJUnit4IntegrationTestCa
                         source);
         assertThat(ite, IsIterableWithSize.iterableWithSize(1));
     }
+
+    /**
+     * A disabled class reports the tests of its nested classes one by one, and a parameterized test whose
+     * arguments source hits an assumption counts as skipped, once, even when the class's {@code @AfterAll}
+     * hits an assumption too. A method of a nested class with the same signature as one in the outer class
+     * counts on its own.
+     */
+    @Test
+    public void testDeeperNestingAndAbortedArgumentsSource() {
+        OutputValidator validator =
+                unpack("junit5-skipped-nested-and-aborted").executeTest().assertTestSuiteResults(10, 0, 0, 10);
+        validator.verifyTextInLog("Tests run: 10, Failures: 0, Errors: 0, Skipped: 10");
+
+        TestFile disabledReport = validator.getSurefireReportsXmlFile("TEST-skippedcount.DisabledOuterTest.xml");
+        disabledReport.assertFileExists();
+        Source source = Input.fromFile(disabledReport.getFile()).build();
+        JAXPXPathEngine xpath = new JAXPXPathEngine();
+
+        assertThat(xpath.selectNodes("//testcase", source), IsIterableWithSize.iterableWithSize(3));
+        assertThat(xpath.selectNodes("//testcase[@name='']", source), IsIterableWithSize.iterableWithSize(0));
+        assertThat(
+                xpath.selectNodes(
+                        "//testcase[@name='a' and @classname='skippedcount.DisabledOuterTest']/skipped", source),
+                IsIterableWithSize.iterableWithSize(1));
+        assertThat(
+                xpath.selectNodes(
+                        "//testcase[@name='b1' and @classname='skippedcount.DisabledOuterTest$Inner']/skipped", source),
+                IsIterableWithSize.iterableWithSize(1));
+        assertThat(
+                xpath.selectNodes(
+                        "//testcase[@name='b2' and @classname='skippedcount.DisabledOuterTest$Inner']/skipped", source),
+                IsIterableWithSize.iterableWithSize(1));
+
+        TestFile abortedReport = validator.getSurefireReportsXmlFile("TEST-skippedcount.AbortedSourceTest.xml");
+        abortedReport.assertFileExists();
+        abortedReport.assertContainsText("Assumption failed: no data");
+        source = Input.fromFile(abortedReport.getFile()).build();
+        assertThat(
+                xpath.selectNodes("//testcase[@name='p(int)']/skipped", source),
+                IsIterableWithSize.iterableWithSize(1));
+
+        assertOnlyParameterizedTestSkipped(validator, "skippedcount.AbortedSourceAndAfterAllTest", "");
+        assertOnlyParameterizedTestSkipped(validator, "skippedcount.NestedAbortedSourceAndAfterAllTest", "$Inner");
+        assertOnlyParameterizedTestSkipped(validator, "skippedcount.AbortedSameSignatureTest", "", "$Inner");
+        assertOnlyParameterizedTestSkipped(validator, "skippedcount.DisabledSameSignatureTest", "", "$Inner");
+    }
+
+    private static void assertOnlyParameterizedTestSkipped(
+            OutputValidator validator, String testClass, String... nestedSuffixes) {
+        TestFile report = validator.getSurefireReportsXmlFile("TEST-" + testClass + ".xml");
+        report.assertFileExists();
+        Source source = Input.fromFile(report.getFile()).build();
+        JAXPXPathEngine xpath = new JAXPXPathEngine();
+        int expected = nestedSuffixes.length;
+        assertThat(
+                xpath.selectNodes("//testsuite[@tests='" + expected + "' and @skipped='" + expected + "']", source),
+                IsIterableWithSize.iterableWithSize(1));
+        assertThat(xpath.selectNodes("//testcase", source), IsIterableWithSize.iterableWithSize(expected));
+        for (String nestedSuffix : nestedSuffixes) {
+            assertThat(
+                    xpath.selectNodes(
+                            "//testcase[@name='p(int)' and @classname='" + testClass + nestedSuffix + "']/skipped",
+                            source),
+                    IsIterableWithSize.iterableWithSize(1));
+        }
+    }
 }
