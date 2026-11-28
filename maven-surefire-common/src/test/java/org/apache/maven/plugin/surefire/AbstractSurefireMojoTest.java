@@ -2056,6 +2056,33 @@ public class AbstractSurefireMojoTest {
     }
 
     @Test
+    public void shouldLeaveVintageParallelUnsetWhenParallelIsNotConfigured() throws Exception {
+        assertThat(vintageParallelEnabledFor(null)).isNull();
+    }
+
+    @Test
+    public void shouldDisableVintageParallelWhenParallelIsNone() throws Exception {
+        assertThat(vintageParallelEnabledFor("none")).isEqualTo("false");
+    }
+
+    @Test
+    public void shouldEnableVintageParallelWhenParallelIsClasses() throws Exception {
+        assertThat(vintageParallelEnabledFor("classes")).isEqualTo("true");
+    }
+
+    private static String vintageParallelEnabledFor(String parallel) throws Exception {
+        Mojo mojo = new Mojo();
+        mojo.setLogger(mock(Logger.class));
+        Properties properties = new Properties();
+        mojo.setProperties(properties);
+        mojo.setParallel(parallel);
+
+        mojo.convertJunitCoreParameters();
+
+        return properties.getProperty("junit.vintage.execution.parallel.enabled");
+    }
+
+    @Test
     public void shouldNotWarnWhenIgnoredParametersKeepTheirDefaults() {
         Logger logger = mock(Logger.class);
         Mojo mojo = new Mojo();
