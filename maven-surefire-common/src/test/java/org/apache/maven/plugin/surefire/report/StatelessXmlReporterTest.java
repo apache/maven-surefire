@@ -37,6 +37,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import org.apache.maven.plugin.surefire.booterclient.output.DeserializedStacktraceWriter;
 import org.apache.maven.surefire.api.report.ReportEntry;
+import org.apache.maven.surefire.api.report.SafeThrowable;
 import org.apache.maven.surefire.api.report.SimpleReportEntry;
 import org.apache.maven.surefire.api.report.StackTraceWriter;
 import org.apache.maven.surefire.shared.xml.Xpp3Dom;
@@ -801,6 +802,160 @@ public class StatelessXmlReporterTest {
                 false);
 
         reporter.testSetCompleted(testReport, stats);
+    }
+
+    @Test
+    public void testErrorTypeWhenOnlyLocalizedMessageIsSet() throws Exception {
+        assertEquals(OnlyLocalizedMessage.class.getName(), errorTypeOf(new OnlyLocalizedMessage()));
+    }
+
+    @Test
+    public void testErrorTypeWhenOnlyMessageIsSet() throws Exception {
+        assertEquals(OnlyMessage.class.getName(), errorTypeOf(new OnlyMessage()));
+    }
+
+    @Test
+    public void testErrorTypeWhenToStringHidesTheMessage() throws Exception {
+        assertEquals(NameOnlyToString.class.getName(), errorTypeOf(new NameOnlyToString()));
+    }
+
+    @Test
+    public void testErrorTypeWhenOnlyToStringKeepsTheMessage() throws Exception {
+        assertEquals(MessageOnlyInToString.class.getName(), errorTypeOf(new MessageOnlyInToString()));
+    }
+
+    @Test
+    public void testErrorWithMessageButNoStackTrace() throws Exception {
+        Xpp3Dom errorNode = errorNodeOf(new DeserializedStacktraceWriter("boom", null, null));
+        assertNull(errorNode.getAttribute("type"));
+        assertEquals("boom", errorNode.getAttribute("message"));
+    }
+
+    /**
+     * Writes a report for one test that failed with {@code error} and returns the type attribute of its error.
+     * The stack trace writer hands over the real throwable, as it does with forkCount=0.
+     */
+    private String errorTypeOf(Throwable error) throws Exception {
+        // the first line of a trace is Throwable.toString(), built from the localized message
+        String trace = error + NL + "\tat pkg.ATest.aTestMethod(ATest.java:42)";
+        StackTraceWriter stackTraceWriter = new StackTraceWriter() {
+            @Override
+            public String writeTraceToString() {
+                return trace;
+            }
+
+            @Override
+            public String writeTrimmedTraceToString() {
+                return trace;
+            }
+
+            @Override
+            public String smartTrimmedStackTrace() {
+                return trace;
+            }
+
+            @Override
+            public SafeThrowable getThrowable() {
+                return new SafeThrowable(error);
+            }
+        };
+        return errorNodeOf(stackTraceWriter).getAttribute("type");
+    }
+
+    // writes a report for one test that failed with what stackTraceWriter gives, and returns its error element
+    private Xpp3Dom errorNodeOf(StackTraceWriter stackTraceWriter) throws Exception {
+        WrappedReportEntry testSetReportEntry = new WrappedReportEntry(
+                new SimpleReportEntry(
+                        NORMAL_RUN, 0L, getClass().getName(), null, getClass().getName(), null, 12),
+                SUCCESS,
+                1771085631L,
+                12,
+                null,
+                null);
+        WrappedReportEntry testReport = new WrappedReportEntry(
+                new SimpleReportEntry(NORMAL_RUN, 1L, getClass().getName(), null, TEST_ONE, null, stackTraceWriter, 5),
+                ERROR,
+                1771085631L,
+                5,
+                null,
+                null);
+        stats.testError(testReport);
+        expectedReportFile = new File(reportDir, "TEST-" + getClass().getName() + ".xml");
+
+        StatelessXmlReporter reporter = new StatelessXmlReporter(
+                reportDir,
+                null,
+                false,
+                0,
+                new ConcurrentHashMap<>(),
+                XSD,
+                "3.0.2",
+                false,
+                false,
+                false,
+                false,
+                true,
+                true,
+                false);
+        reporter.testSetCompleted(testSetReportEntry, stats);
+
+        Xpp3Dom testSuite;
+        try (FileInputStream fileInputStream = new FileInputStream(expectedReportFile);
+                InputStreamReader reader = new InputStreamReader(fileInputStream, UTF_8)) {
+            testSuite = Xpp3DomBuilder.build(reader);
+        }
+        Xpp3Dom errorNode = testSuite.getChildren("testcase")[0].getChild("error");
+        assertNotNull(errorNode);
+        return errorNode;
+    }
+
+    // getMessage() is null, getLocalizedMessage() is not
+    private static class OnlyLocalizedMessage extends RuntimeException {
+        @Override
+        public String getLocalizedMessage() {
+            return "localized only";
+        }
+    }
+
+    // getMessage() is set, getLocalizedMessage() is null
+    private static class OnlyMessage extends RuntimeException {
+        OnlyMessage() {
+            super("message only");
+        }
+
+        @Override
+        public String getLocalizedMessage() {
+            return null;
+        }
+    }
+
+    // has a message, but toString() prints only the class name, so the first ':' of the trace is in a frame
+    private static class NameOnlyToString extends RuntimeException {
+        NameOnlyToString() {
+            super("hidden message");
+        }
+
+        @Override
+        public String toString() {
+            return getClass().getName();
+        }
+    }
+
+    // getLocalizedMessage() is null, but toString() still prints the message
+    private static class MessageOnlyInToString extends RuntimeException {
+        MessageOnlyInToString() {
+            super("msg");
+        }
+
+        @Override
+        public String getLocalizedMessage() {
+            return null;
+        }
+
+        @Override
+        public String toString() {
+            return getClass().getName() + ": " + getMessage();
+        }
     }
 
     @Test

@@ -33,7 +33,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
-import java.util.StringTokenizer;
 import java.util.concurrent.ConcurrentLinkedDeque;
 
 import org.apache.maven.plugin.surefire.booterclient.output.InPluginProcessDumpSingleton;
@@ -589,16 +588,13 @@ public class StatelessXmlReporter implements StatelessReportEventListener<Wrappe
         if (report.getStackTraceWriter() != null) {
             //noinspection ThrowableResultOfMethodCallIgnored
             SafeThrowable t = report.getStackTraceWriter().getThrowable();
-            if (t != null) {
-                if (t.getMessage() != null) {
-                    int delimiter = stackTrace.indexOf(":");
-                    String type = delimiter == -1 ? stackTrace : stackTrace.substring(0, delimiter);
-                    ppw.addAttribute("type", type);
-                } else {
-                    if (isNotBlank(stackTrace)) {
-                        ppw.addAttribute("type", new StringTokenizer(stackTrace).nextToken());
-                    }
-                }
+            if (t != null && isNotBlank(stackTrace)) {
+                // the first line is the exception's toString(), "class" or "class: message",
+                // and the frames below it have ':' too, so only look for the ':' on that line
+                String firstLine = stackTrace.split("\\R", 2)[0];
+                int delimiter = firstLine.indexOf(':');
+                String type = delimiter == -1 ? firstLine : firstLine.substring(0, delimiter);
+                ppw.addAttribute("type", type);
             }
         }
 
