@@ -344,6 +344,8 @@ public class IntegrationTestMojo extends AbstractSurefireMojo {
      * It reads the XML reports of the last run, so don't run {@code clean} in between. It runs the tests that
      * failed or had an error, and the test classes that didn't finish because the last run stopped early
      * (fork crash, timeout, Maven killed). If nothing failed, no tests run. If there are no reports, all tests run.
+     * When a class has to run in full, for instance after a failure in its {@code @BeforeAll}, the other classes with
+     * a failed test run in full too.
      * <br>
      * Unlike {@code rerunFailingTestsCount}, which retries failing tests right away in the same run, this works
      * across runs. The {@code test} parameter, includes and excludes still apply.
