@@ -625,6 +625,7 @@ public class ForkStarter {
             forkChannel.tryConnectToClient();
             CommandlineStreams streams = exec.execute();
             closer.addCloseable(streams);
+            forkChannel.setForkedProcess(exec.getProcess());
 
             err = bindErrorStream(forkNumber, countdownCloseable, streams, forkClient.getConsoleOutputReceiver());
 
