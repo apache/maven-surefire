@@ -452,7 +452,9 @@ public class TestSetRunListener implements TestReportListener<TestOutputReportEn
                     reportEntry.getClassMethodName(),
                     reportEntry.getTestRunId(),
                     reportEntry.getReportEntryType(),
-                    reportEntry.getStackTraceWriter());
+                    reportEntry.getStackTraceWriter(),
+                    reportEntry.getSourceName(),
+                    reportEntry.getOriginalSourceQualifiedName());
             testMethodStats.add(methodStats);
         }
     }

@@ -67,17 +67,14 @@ import static org.junit.platform.engine.TestExecutionResult.Status.FAILED;
  */
 final class RunListenerAdapter implements TestExecutionListener, TestOutputReceiver<OutputReportEntry>, RunModeSetter {
     /**
-     * Report name for class-level failures that happen before any test method runs
-     * (e.g. {@code @BeforeAll} / {@code @BeforeClass}). Eligible for flaky-BeforeAll
-     * special-casing when a later rerun succeeds.
+     * Name of a class failure when none of its tests passed, like a failing {@code @BeforeAll} /
+     * {@code @BeforeClass}. The class is rerun and becomes a flake if it passes then.
      */
     private static final String INITIALIZATION_ERROR = "initializationError";
 
     /**
-     * Report name for class-level failures that happen after at least one test method
-     * already succeeded (e.g. {@code @AfterAll} / {@code @AfterClass}). Must not be
-     * treated as a flaky BeforeAll — these are real errors and must not trigger
-     * needless re-execution of already-passing tests (#3412).
+     * Name of a class failure after some of its tests passed, like a failing {@code @AfterAll} /
+     * {@code @AfterClass}. It stays a real error and is not rerun (#3412).
      */
     private static final String EXECUTION_ERROR = "executionError";
 
@@ -88,10 +85,10 @@ final class RunListenerAdapter implements TestExecutionListener, TestOutputRecei
     // Some custom runners execute tests removed by post-discovery filtering. Do not
     // report those executions or associate their output with a targeted rerun.
     private final ThreadLocal<Boolean> suppressOutput = new ThreadLocal<>();
-    /** Class names that had at least one successful test method in the current adapter cycle. */
-    private final Set<String> classesWithSuccessfulTests = ConcurrentHashMap.newKeySet();
     /** Unique IDs of class containers that had at least one descendant test start in the current adapter cycle. */
     private final Set<String> classContainersWithStartedTests = ConcurrentHashMap.newKeySet();
+    /** Unique IDs of class containers that had at least one descendant test pass in the current adapter cycle. */
+    private final Set<String> classContainersWithPassedTests = ConcurrentHashMap.newKeySet();
 
     private volatile Set<UniqueId> rerunTestIds = emptySet();
 
@@ -140,7 +137,7 @@ final class RunListenerAdapter implements TestExecutionListener, TestOutputRecei
         } else if (testIdentifier.isTest()) {
             testStartTime.put(testIdentifier, System.currentTimeMillis());
             runListener.testStarting(createReportEntry(testIdentifier));
-            recordStartedTest(testIdentifier);
+            recordInClassAncestors(testIdentifier, classContainersWithStartedTests);
         }
     }
 
@@ -196,9 +193,8 @@ final class RunListenerAdapter implements TestExecutionListener, TestOutputRecei
                         runListener.testSetCompleted(
                                 createReportEntry(testIdentifier, null, systemProps(), null, elapsed));
                     }
-                    // Do not record AfterAll/AfterClass container failures for rerun: the test
-                    // methods already passed, and re-executing them cannot fix a deterministic
-                    // teardown failure (#3412).
+                    // A class that failed after some of its tests passed (AfterAll/AfterClass) is not rerun: running
+                    // them again can't fix the teardown, and failed tests are rerun on their own (#3412).
                     if (!(isClass && EXECUTION_ERROR.equals(reportEntry.getName()))) {
                         failures.put(testIdentifier, testExecutionResult);
                     }
@@ -209,9 +205,7 @@ final class RunListenerAdapter implements TestExecutionListener, TestOutputRecei
                         SimpleReportEntry succeeded = createReportEntry(testIdentifier, null, elapsed);
                         runListener.testSucceeded(succeeded);
                         forgetTestRunId(testIdentifier, succeeded);
-                        if (succeeded.getSourceName() != null) {
-                            classesWithSuccessfulTests.add(succeeded.getSourceName());
-                        }
+                        recordInClassAncestors(testIdentifier, classContainersWithPassedTests);
                     } else if (isTestSet) {
                         runListener.testSetCompleted(
                                 createReportEntry(testIdentifier, null, systemProps(), null, elapsed));
@@ -221,6 +215,7 @@ final class RunListenerAdapter implements TestExecutionListener, TestOutputRecei
 
         if (isClass) {
             classContainersWithStartedTests.remove(testIdentifier.getUniqueId());
+            classContainersWithPassedTests.remove(testIdentifier.getUniqueId());
         }
         runningTestIdentifiersByUniqueId.remove(testIdentifier.getUniqueId());
     }
@@ -262,7 +257,7 @@ final class RunListenerAdapter implements TestExecutionListener, TestOutputRecei
         }
     }
 
-    private void recordStartedTest(TestIdentifier testIdentifier) {
+    private void recordInClassAncestors(TestIdentifier testIdentifier, Set<String> classContainers) {
         TestPlan currentTestPlan = testPlan;
         if (currentTestPlan == null) {
             return;
@@ -272,7 +267,7 @@ final class RunListenerAdapter implements TestExecutionListener, TestOutputRecei
         while (parent.isPresent()) {
             TestIdentifier ancestor = parent.get();
             if (isClassContainer(ancestor)) {
-                classContainersWithStartedTests.add(ancestor.getUniqueId());
+                classContainers.add(ancestor.getUniqueId());
             }
             parent = currentTestPlan.getParent(ancestor);
         }
@@ -437,10 +432,9 @@ final class RunListenerAdapter implements TestExecutionListener, TestOutputRecei
                 && testExecutionResult.getStatus() != org.junit.platform.engine.TestExecutionResult.Status.SUCCESSFUL
                 && testIdentifier.isContainer()
                 && methodName == null) {
-            // BeforeAny tests ran → setup failure; after tests succeeded → teardown failure.
-            // Distinguishing them keeps AfterAll/AfterClass errors from being misclassified as
-            // flaky BeforeAll failures (#3412 / regression since 3.5.5).
-            if (className != null && classesWithSuccessfulTests.contains(className)) {
+            // Once one of its own tests passed it's a teardown failure, before that a setup failure.
+            // Only this container's tests count: a passing outer test says nothing about a nested class.
+            if (classContainersWithPassedTests.contains(testIdentifier.getUniqueId())) {
                 methodName = EXECUTION_ERROR;
                 methodText = EXECUTION_ERROR;
             } else {
@@ -701,7 +695,17 @@ final class RunListenerAdapter implements TestExecutionListener, TestOutputRecei
             String source = testPlan.getParent(testIdentifier)
                     .map(TestIdentifier::getDisplayName)
                     .orElse(display);
-            return new ResultDisplay(classLevelName.orElse(source), source, display, display, classDisplayName, null);
+            // No class of its own, like a dynamic test with a classpath: source. Inside a nested class it gets
+            // that class, so a pass shows the nested @BeforeAll passed. Top-level reports stay as they were.
+            TestIdentifier owner = findFirstParentContainerAndSourceClass(testIdentifier);
+            String qualifiedClassName = parent == null || owner.getUniqueId().equals(parent.getUniqueId())
+                    ? null
+                    : owner.getSource()
+                            .filter(ClassSource.class::isInstance)
+                            .map(s -> ((ClassSource) s).getClassName())
+                            .orElse(null);
+            return new ResultDisplay(
+                    classLevelName.orElse(source), source, display, display, classDisplayName, qualifiedClassName);
         }
     }
 
@@ -801,8 +805,8 @@ final class RunListenerAdapter implements TestExecutionListener, TestOutputRecei
     void reset() {
         getFailures().clear();
         testPlan = null;
-        classesWithSuccessfulTests.clear();
         classContainersWithStartedTests.clear();
+        classContainersWithPassedTests.clear();
     }
 
     @Override
