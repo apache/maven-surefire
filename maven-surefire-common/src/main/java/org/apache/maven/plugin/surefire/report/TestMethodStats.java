@@ -34,20 +34,48 @@ public class TestMethodStats {
 
     private final StackTraceWriter stackTraceWriter;
 
+    private final String sourceName;
+
+    private final String sourceQualifiedName;
+
     public TestMethodStats(String testClassMethodName, ReportEntryType resultType, StackTraceWriter stackTraceWriter) {
         this(testClassMethodName, null, resultType, stackTraceWriter);
     }
 
     public TestMethodStats(
             String testClassMethodName, Long testRunId, ReportEntryType resultType, StackTraceWriter stackTraceWriter) {
+        this(testClassMethodName, testRunId, resultType, stackTraceWriter, null, null);
+    }
+
+    /**
+     * @param sourceName the class the test is reported under, or {@code null} if unknown
+     * @param sourceQualifiedName the real class of the test, like {@code Outer$Inner}, or {@code null} if unknown
+     */
+    public TestMethodStats(
+            String testClassMethodName,
+            Long testRunId,
+            ReportEntryType resultType,
+            StackTraceWriter stackTraceWriter,
+            String sourceName,
+            String sourceQualifiedName) {
         this.testClassMethodName = testClassMethodName;
         this.testRunId = testRunId;
         this.resultType = resultType;
         this.stackTraceWriter = stackTraceWriter;
+        this.sourceName = sourceName;
+        this.sourceQualifiedName = sourceQualifiedName;
     }
 
     public String getTestClassMethodName() {
         return testClassMethodName;
+    }
+
+    String getSourceName() {
+        return sourceName;
+    }
+
+    String getSourceQualifiedName() {
+        return sourceQualifiedName;
     }
 
     TestMethodKey getTestMethodKey() {
