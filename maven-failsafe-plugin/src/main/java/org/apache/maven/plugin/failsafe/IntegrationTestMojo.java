@@ -20,6 +20,8 @@ package org.apache.maven.plugin.failsafe;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.util.Date;
 import java.util.List;
 
 import org.apache.maven.plugin.MojoExecutionException;
@@ -342,6 +344,8 @@ public class IntegrationTestMojo extends AbstractSurefireMojo {
      * It reads the XML reports of the last run, so don't run {@code clean} in between. It runs the tests that
      * failed or had an error, and the test classes that didn't finish because the last run stopped early
      * (fork crash, timeout, Maven killed). If nothing failed, no tests run. If there are no reports, all tests run.
+     * When a class has to run in full, for instance after a failure in its {@code @BeforeAll}, the other classes with
+     * a failed test run in full too.
      * <br>
      * Unlike {@code rerunFailingTestsCount}, which retries failing tests right away in the same run, this works
      * across runs. The {@code test} parameter, includes and excludes still apply.
@@ -623,16 +627,29 @@ public class IntegrationTestMojo extends AbstractSurefireMojo {
     @SuppressWarnings("unchecked")
     protected void handleSummary(RunResult summary, Exception firstForkException)
             throws MojoExecutionException, MojoFailureException {
+        File summaryFile = getSummaryFile();
         try {
+            // Executions sharing a summary file add up their results in it. The flag is kept per file: the first
+            // write to a file in this build replaces what the previous build left there.
+            String inProgressKey = FAILSAFE_IN_PROGRESS_CONTEXT_KEY + ":" + toAbsoluteCanonical(summaryFile);
+            boolean inProgress = getPluginContext().containsKey(inProgressKey);
             if (!summary.isNoTestsRun()) {
-                Object token = getPluginContext().get(FAILSAFE_IN_PROGRESS_CONTEXT_KEY);
-                writeSummary(summary, getSummaryFile(), token != null);
+                writeSummary(summary, summaryFile, inProgress);
+            } else if (!inProgress && isFromAnEarlierBuild(summaryFile)) {
+                // nothing ran: drop the previous build's summary, but don't create an empty one (SUREFIRE-2124)
+                Files.deleteIfExists(summaryFile.toPath());
             }
+            getPluginContext().put(inProgressKey, inProgressKey);
         } catch (Exception e) {
             throw new MojoExecutionException(e.getMessage(), e);
         }
+    }
 
-        getPluginContext().put(FAILSAFE_IN_PROGRESS_CONTEXT_KEY, FAILSAFE_IN_PROGRESS_CONTEXT_KEY);
+    // Another module can share the summary file and has its own plugin context, so check the file date too.
+    private boolean isFromAnEarlierBuild(File summaryFile) {
+        Date buildStart =
+                getSession() == null ? null : getSession().getRequest().getStartTime();
+        return buildStart == null || summaryFile.lastModified() < buildStart.getTime();
     }
 
     private boolean isJarArtifact(File artifactFile) {

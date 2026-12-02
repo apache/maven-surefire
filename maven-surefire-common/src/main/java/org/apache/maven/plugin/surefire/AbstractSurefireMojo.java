@@ -1782,13 +1782,15 @@ public abstract class AbstractSurefireMojo extends AbstractMojo implements Suref
 
         String usedParallel = (getParallel() != null) ? getParallel() : "none";
 
+        // left unset when parallel is not configured, so junit-platform.properties and system properties can turn
+        // it on, but an explicit parallel=none still turns it off
         if (!"none".equals(usedParallel)) {
             checkNonForkedThreads(parallel);
+            getProperties().setProperty("junit.vintage.execution.parallel.enabled", "true");
+        } else if (getParallel() != null) {
+            getProperties().setProperty("junit.vintage.execution.parallel.enabled", "false");
         }
 
-        getProperties()
-                .setProperty(
-                        "junit.vintage.execution.parallel.enabled", Boolean.toString(!"none".equals(usedParallel)));
         if (this.getThreadCount() > 0) {
             getProperties()
                     .setProperty("junit.vintage.execution.parallel.pool-size", Integer.toString(getThreadCount()));
@@ -2882,14 +2884,17 @@ public abstract class AbstractSurefireMojo extends AbstractMojo implements Suref
         checksum.add(getClasspathDependencyExcludes());
         checksum.add(getClasspathDependencyScopeExclude());
         checksum.add(getAdditionalClasspathElements());
+        checksum.add(toChecksumItems(additionalClasspathDependencies));
         checksum.add(getReportsDirectory());
         checksum.add(getProjectBuildDirectory());
         checksum.add(getTestSourceDirectory());
         checksum.add(getTest());
         checksum.add(getIncludes());
+        checksum.add(getIncludesFile());
         checksum.add(getSkipAfterFailureCount());
         checksum.add(getShutdown());
         checksum.add(getExcludes());
+        checksum.add(getExcludesFile());
         checksum.add(getLocalRepositoryPath());
         checksum.add(getSystemProperties());
         checksum.add(getSystemPropertyVariables());
@@ -2903,6 +2908,7 @@ public abstract class AbstractSurefireMojo extends AbstractMojo implements Suref
         checksum.add(getForkCount());
         checksum.add(isReuseForks());
         checksum.add(getJvm());
+        checksum.add(getJdkToolchain());
         checksum.add(getArgLine());
         checksum.add(getDebugForkedProcess());
         checksum.add(getForkedProcessTimeoutInSeconds());
@@ -2945,6 +2951,22 @@ public abstract class AbstractSurefireMojo extends AbstractMojo implements Suref
         checksum.add(isEnablePropertiesElement());
         addPluginSpecificChecksumItems(checksum);
         return checksum.getSha1();
+    }
+
+    // Dependency.toString() leaves out the classifier and the exclusions, but both change what gets resolved.
+    private static List<String> toChecksumItems(List<Dependency> dependencies) {
+        if (dependencies == null) {
+            return null;
+        }
+        List<String> items = new ArrayList<>();
+        for (Dependency dependency : dependencies) {
+            String exclusions = dependency.getExclusions().stream()
+                    .map(exclusion -> exclusion.getGroupId() + ":" + exclusion.getArtifactId())
+                    .collect(Collectors.joining(","));
+            items.add(dependency.getManagementKey() + ":" + dependency.getVersion() + ":" + dependency.getScope() + ":["
+                    + exclusions + "]");
+        }
+        return items;
     }
 
     protected void addPluginSpecificChecksumItems(ChecksumCalculator checksum) {}

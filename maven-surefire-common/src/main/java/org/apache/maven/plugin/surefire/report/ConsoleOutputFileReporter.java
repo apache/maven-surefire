@@ -20,12 +20,17 @@ package org.apache.maven.plugin.surefire.report;
 
 import java.io.BufferedOutputStream;
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.FilterOutputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.Charset;
 import java.nio.file.Files;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 import org.apache.maven.plugin.surefire.booterclient.output.InPluginProcessDumpSingleton;
@@ -44,6 +49,8 @@ import static org.apache.maven.surefire.api.util.internal.StringUtils.NL;
 public class ConsoleOutputFileReporter implements TestcycleConsoleOutputReceiver {
     private static final int STREAM_BUFFER_SIZE = 64 * 1024;
 
+    private static final int MAX_LATE_STREAMS = 64;
+
     private final File reportsDirectory;
     private final String reportNameSuffix;
     private final boolean usePhrasedFileName;
@@ -51,6 +58,15 @@ public class ConsoleOutputFileReporter implements TestcycleConsoleOutputReceiver
     private final String encoding;
 
     private final Map<String, FilterOutputStream> outputStreams = new ConcurrentHashMap<>();
+
+    // classes that started in this run, a later open of their file adds to it
+    private final Set<String> startedClasses = new HashSet<>();
+
+    // finished classes that still have a file open for output of threads they left running, oldest first.
+    // All closed when the next class starts or ends.
+    private final Set<String> lateClassNames = new LinkedHashSet<>();
+
+    private boolean closed;
 
     private volatile String reportEntryName;
 
@@ -68,29 +84,41 @@ public class ConsoleOutputFileReporter implements TestcycleConsoleOutputReceiver
     }
 
     @Override
-    public void testSetStarting(TestSetReportEntry reportEntry) {
-        String className = usePhrasedFileName ? reportEntry.getSourceText() : reportEntry.getSourceName();
+    public synchronized void testSetStarting(TestSetReportEntry reportEntry) {
+        if (closed) {
+            return;
+        }
+        String className = getClassName(reportEntry);
         reportEntryName = className;
+        closeLateStreams();
+        // a class can start again before it completed, don't leak its first file
+        closeStream(className);
+        // before the open, so if it fails, later output still adds to the file
+        startedClasses.add(className);
         try {
             File file = getReportFile(reportsDirectory, className, reportNameSuffix, "-output.txt");
             if (!reportsDirectory.exists()) {
                 Files.createDirectories(reportsDirectory.toPath());
             }
-            if (!Files.exists(file.toPath())) {
-                Files.createFile(file.toPath());
-            }
-            outputStreams.put(
-                    className, new BufferedOutputStream(Files.newOutputStream(file.toPath()), STREAM_BUFFER_SIZE));
+            // a rerun starts a new file. Not Files.newOutputStream, on JDK 8 it fails on an interrupted thread
+            outputStreams.put(className, new BufferedOutputStream(new FileOutputStream(file), STREAM_BUFFER_SIZE));
         } catch (IOException e) {
             throw new RuntimeException(e);
         }
     }
 
     @Override
-    public void testSetCompleted(TestSetReportEntry report) {}
+    public synchronized void testSetCompleted(TestSetReportEntry report) {
+        if (closed) {
+            return;
+        }
+        // don't keep one open file per class until the end of the run
+        closeStream(getClassName(report));
+        closeLateStreams();
+    }
 
     @Override
-    public void close() {
+    public synchronized void close() {
         // Close all output streams in the map
         for (FilterOutputStream stream : outputStreams.values()) {
             try {
@@ -99,10 +127,17 @@ public class ConsoleOutputFileReporter implements TestcycleConsoleOutputReceiver
                 dumpException(e);
             }
         }
+        outputStreams.clear();
+        lateClassNames.clear();
+        closed = true;
     }
 
     @Override
     public synchronized void writeTestOutput(TestOutputReportEntry reportEntry) {
+        if (closed) {
+            // the run is over and nothing would close the file again
+            return;
+        }
         try {
             // Determine the target class name based on stack trace or reportEntryName
             String targetClassName = extractTestClassFromStack(reportEntry.getStack());
@@ -114,6 +149,15 @@ public class ConsoleOutputFileReporter implements TestcycleConsoleOutputReceiver
                 targetClassName = "null";
             }
 
+            if (startedClasses.contains(targetClassName) && !outputStreams.containsKey(targetClassName)) {
+                // late output of a finished class, keep only a few such files open
+                if (lateClassNames.add(targetClassName) && lateClassNames.size() > MAX_LATE_STREAMS) {
+                    Iterator<String> oldest = lateClassNames.iterator();
+                    closeStream(oldest.next());
+                    oldest.remove();
+                }
+            }
+
             // Get or create output stream for this test class
             FilterOutputStream os = outputStreams.computeIfAbsent(targetClassName, className -> {
                 try {
@@ -122,12 +166,18 @@ public class ConsoleOutputFileReporter implements TestcycleConsoleOutputReceiver
                         reportsDirectory.mkdirs();
                     }
                     File file = getReportFile(reportsDirectory, className, reportNameSuffix, "-output.txt");
-                    return new BufferedOutputStream(Files.newOutputStream(file.toPath()), STREAM_BUFFER_SIZE);
+                    // late output for a class that is done goes after what its file already has
+                    return new BufferedOutputStream(
+                            new FileOutputStream(file, startedClasses.contains(className)), STREAM_BUFFER_SIZE);
                 } catch (IOException e) {
+                    // better lose this line than fail the test that printed it
                     dumpException(e);
-                    throw new UncheckedIOException(e);
+                    return null;
                 }
             });
+            if (os == null) {
+                return;
+            }
 
             String output = reportEntry.getLog();
             if (output == null) {
@@ -160,12 +210,35 @@ public class ConsoleOutputFileReporter implements TestcycleConsoleOutputReceiver
             int hashIndex = entry.indexOf('#');
             if (hashIndex > 0) {
                 String className = entry.substring(0, hashIndex);
-                if (outputStreams.containsKey(className)) {
+                // a finished class has no open stream anymore, but output of threads it left running is still its own
+                if (startedClasses.contains(className)) {
                     return className;
                 }
             }
         }
         return null;
+    }
+
+    private String getClassName(TestSetReportEntry reportEntry) {
+        return usePhrasedFileName ? reportEntry.getSourceText() : reportEntry.getSourceName();
+    }
+
+    private void closeLateStreams() {
+        for (String className : lateClassNames) {
+            closeStream(className);
+        }
+        lateClassNames.clear();
+    }
+
+    private void closeStream(String className) {
+        FilterOutputStream stream = className == null ? null : outputStreams.remove(className);
+        if (stream != null) {
+            try {
+                stream.close();
+            } catch (IOException e) {
+                dumpException(e);
+            }
+        }
     }
 
     private void dumpException(IOException e) {
