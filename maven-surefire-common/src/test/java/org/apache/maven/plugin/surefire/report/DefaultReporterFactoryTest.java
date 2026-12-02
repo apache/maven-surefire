@@ -45,6 +45,7 @@ import org.apache.maven.surefire.api.suite.RunResult;
 import org.apache.maven.surefire.report.RunStatistics;
 import org.apache.maven.surefire.shared.utils.logging.MessageUtils;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.util.Arrays.asList;
@@ -59,7 +60,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.startsWith;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -548,6 +551,41 @@ public class DefaultReporterFactoryTest {
         StackTraceWriter trace = new DeserializedStacktraceWriter(message, message, message);
         return new SimpleReportEntry(
                 runMode, id, OUTER_CLASS, null, qualifiedClass, method, null, trace, 1, null, emptyMap());
+    }
+
+    @Test
+    public void testCloseOnlyWarnsWhenStatisticsFileCannotBeWritten(@TempDir File tempDir) throws Exception {
+        // the parent of the statistics file is a regular file, so writing it fails on every OS
+        File notADirectory = new File(tempDir, "not-a-directory");
+        assertTrue(notADirectory.createNewFile());
+        StartupReportConfiguration reportConfig = new StartupReportConfiguration(
+                true,
+                true,
+                "PLAIN",
+                false,
+                new File(tempDir, "reports"),
+                false,
+                null,
+                new File(notADirectory, ".surefire-stats"),
+                true,
+                0,
+                null,
+                null,
+                false,
+                true,
+                true,
+                false,
+                new SurefireStatelessReporter(),
+                new SurefireConsoleOutputReporter(),
+                new SurefireStatelessTestsetInfoReporter(),
+                new ReporterFactoryOptions());
+        reportConfig.getStatisticsReporter().testSetCompleted();
+        ConsoleLogger logger = mock(ConsoleLogger.class);
+        DefaultReporterFactory factory = new DefaultReporterFactory(reportConfig, logger);
+
+        assertNotNull(factory.close());
+
+        verify(logger).warning(startsWith("Could not write the run order statistics file"));
     }
 
     static final class DummyTestReporter implements ConsoleLogger {
