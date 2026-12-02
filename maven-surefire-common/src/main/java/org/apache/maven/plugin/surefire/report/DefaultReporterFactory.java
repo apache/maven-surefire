@@ -501,27 +501,6 @@ public class DefaultReporterFactory implements ReporterFactory, ReportsMerger {
         return null;
     }
 
-    /**
-     * Extract class name from stack trace when method name is null (e.g., @BeforeAll failures)
-     */
-    private static String extractClassNameFromStackTrace(TestMethodStats stats) {
-        if (stats.getStackTraceWriter() == null) {
-            return null;
-        }
-        String stackTrace = stats.getStackTraceWriter().smartTrimmedStackTrace();
-        if (stackTrace == null || stackTrace.isEmpty()) {
-            return null;
-        }
-
-        // Strip everything after the first whitespace character
-        int firstWhitespace = stackTrace.indexOf(' ');
-        if (firstWhitespace > 0) {
-            stackTrace = stackTrace.substring(0, firstWhitespace);
-        }
-
-        return extractClassNameFromMethodName(stackTrace);
-    }
-
     // Describe the result of a given test
     enum TestResultType {
         ERROR("Errors: "),
