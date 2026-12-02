@@ -1782,13 +1782,15 @@ public abstract class AbstractSurefireMojo extends AbstractMojo implements Suref
 
         String usedParallel = (getParallel() != null) ? getParallel() : "none";
 
+        // left unset when parallel is not configured, so junit-platform.properties and system properties can turn
+        // it on, but an explicit parallel=none still turns it off
         if (!"none".equals(usedParallel)) {
             checkNonForkedThreads(parallel);
+            getProperties().setProperty("junit.vintage.execution.parallel.enabled", "true");
+        } else if (getParallel() != null) {
+            getProperties().setProperty("junit.vintage.execution.parallel.enabled", "false");
         }
 
-        getProperties()
-                .setProperty(
-                        "junit.vintage.execution.parallel.enabled", Boolean.toString(!"none".equals(usedParallel)));
         if (this.getThreadCount() > 0) {
             getProperties()
                     .setProperty("junit.vintage.execution.parallel.pool-size", Integer.toString(getThreadCount()));
