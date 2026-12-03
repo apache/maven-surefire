@@ -625,6 +625,23 @@ public class AbstractSurefireMojoJava7PlusTest {
     }
 
     @Test
+    public void shouldNotResolveAdditionalModuleNamesUnlessTestsAreModular() throws Exception {
+        LocationManager locationManager = spy(new LocationManager());
+        Mojo mojo = spy(new Mojo());
+        setInternalState(mojo, "locationManager", locationManager);
+        TestClassPath testClasspath = new TestClassPath(
+                emptyList(), mockFile("classes"), mockFile("test-classes"), singleton("/missing/commons.jar"));
+        ProviderInfo provider = mojo.newJUnitPlatformProviderInfo(testClasspath);
+
+        String javaHome = System.getProperty("java.home");
+        assertThat(provider.getJpmsArguments(new ProviderRequirements(false, false, false, javaHome)))
+                .isEmpty();
+        assertThat(provider.getJpmsArguments(new ProviderRequirements(true, true, false, javaHome)))
+                .isEmpty();
+        verify(locationManager, never()).resolvePath(any());
+    }
+
+    @Test
     public void shouldJoinStrings() throws Exception {
         Class<?>[] methodArgTypes = {String[].class};
 
