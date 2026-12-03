@@ -2255,7 +2255,8 @@ public abstract class AbstractSurefireMojo extends AbstractMojo implements Suref
         }
         testClasspath = layout.getClasspath();
         Classpath testModulepath = layout.getModulepath();
-        ProviderRequirements providerRequirements = new ProviderRequirements(true, isMainDescriptor, !isMainDescriptor);
+        ProviderRequirements providerRequirements =
+                new ProviderRequirements(true, isMainDescriptor, !isMainDescriptor, javaHome);
 
         getConsoleLogger().debug("main module descriptor name: " + javaModuleDescriptor.name());
 
@@ -3430,7 +3431,14 @@ public abstract class AbstractSurefireMojo extends AbstractMojo implements Suref
         @Nonnull
         @Override
         public List<String[]> getJpmsArguments(@Nonnull ProviderRequirements forkRequirements) {
-            return ModulePathJpmsArguments.junitPlatformArguments(forkRequirements);
+            return hasCommonsTestDependency()
+                    ? ModulePathJpmsArguments.junitPlatformArguments(forkRequirements)
+                    : emptyList();
+        }
+
+        private boolean hasCommonsTestDependency() {
+            Artifact commons = testClasspath.getTestDependencies().get("org.junit.platform:junit-platform-commons");
+            return commons != null && commons.getArtifactHandler().isAddedToClasspath() && commons.getFile() != null;
         }
 
         @Override
