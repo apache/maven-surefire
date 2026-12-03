@@ -590,7 +590,7 @@ public class AbstractSurefireMojoJava7PlusTest {
     }
 
     @Test
-    public void shouldOpenCommonsFromAdditionalClasspathElement() throws Exception {
+    public void shouldNotOpenCommonsFromAdditionalClasspathElement() throws Exception {
         String commonsJar = new File(Class.forName("org.junit.platform.commons.JUnitException")
                         .getProtectionDomain()
                         .getCodeSource()
@@ -608,7 +608,7 @@ public class AbstractSurefireMojoJava7PlusTest {
         ProviderInfo provider = mojo.newJUnitPlatformProviderInfo(testClasspath);
         assertThat(provider.getJpmsArguments(
                         new ProviderRequirements(true, false, true, System.getProperty("java.home"))))
-                .hasSize(2);
+                .isEmpty();
     }
 
     @Test
@@ -625,7 +625,7 @@ public class AbstractSurefireMojoJava7PlusTest {
     }
 
     @Test
-    public void shouldNotResolveAdditionalModuleNamesUnlessTestsAreModular() throws Exception {
+    public void shouldNotResolveAdditionalClasspathElements() throws Exception {
         LocationManager locationManager = spy(new LocationManager());
         Mojo mojo = spy(new Mojo());
         setInternalState(mojo, "locationManager", locationManager);
