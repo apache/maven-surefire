@@ -35,12 +35,14 @@ import org.apache.maven.surefire.api.runorder.RunEntryStatisticsMap;
 import org.apache.maven.surefire.api.util.SureFireFileManager;
 import org.apache.maven.surefire.api.util.internal.ClassMethod;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.apache.maven.surefire.api.report.RunMode.NORMAL_RUN;
 import static org.apache.maven.surefire.api.util.internal.StringUtils.NL;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
  * @author Kristian Rosenvold
@@ -108,6 +110,43 @@ public class RunEntryStatisticsMapTest {
         List<String> lines = Files.readAllLines(data.toPath(), UTF_8);
         assertThat(lines).hasSize(1);
         assertThat(lines).containsSequence("1,42,abc,");
+    }
+
+    @Test
+    @SuppressWarnings("checkstyle:magicnumber")
+    public void testSerializeKeepsWhatIsThereAndCleansUpWhenTheMoveFails(@TempDir File dir) throws Exception {
+        // a directory that isn't empty can't be replaced, so the move fails once the temp file is written
+        File statsFile = new File(dir, ".surefire-stats");
+        assertThat(statsFile.mkdir()).isTrue();
+        File kept = new File(statsFile, "kept");
+        Files.write(kept.toPath(), "old".getBytes(UTF_8));
+        RunEntryStatisticsMap newResults = new RunEntryStatisticsMap();
+        newResults.add(
+                newResults.createNextGeneration(new SimpleReportEntry(NORMAL_RUN, 0L, "abc", null, null, null, 42)));
+
+        assertThrows(IOException.class, () -> newResults.serialize(statsFile));
+
+        assertThat(Files.readAllLines(kept.toPath(), UTF_8)).containsExactly("old");
+        // no temp file is left next to it
+        assertThat(dir.list()).containsExactly(statsFile.getName());
+    }
+
+    @Test
+    @SuppressWarnings("checkstyle:magicnumber")
+    public void testSerializeClassFollowedByMethod() throws Exception {
+        File data = SureFireFileManager.createTempFile("surefire-unit", "test");
+        RunEntryStatisticsMap newResults = new RunEntryStatisticsMap();
+        newResults.add(
+                newResults.createNextGeneration(new SimpleReportEntry(NORMAL_RUN, 0L, "abc", null, null, null, 42)));
+        newResults.add(
+                newResults.createNextGeneration(new SimpleReportEntry(NORMAL_RUN, 0L, "abd", null, "test", null, 50)));
+        newResults.serialize(data);
+
+        List<String> lines = Files.readAllLines(data.toPath(), UTF_8);
+        assertThat(lines).containsExactly("1,42,abc,", "1,50,abd,test");
+
+        Map<ClassMethod, ?> readBack = getInternalState(RunEntryStatisticsMap.fromFile(data), "runEntryStatistics");
+        assertThat(readBack).hasSize(2).containsKey(new ClassMethod("abd", "test"));
     }
 
     @Test

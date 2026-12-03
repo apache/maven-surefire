@@ -39,6 +39,9 @@ class NullStatisticsReporter extends StatisticsReporter {
     public synchronized void testSetCompleted() {}
 
     @Override
+    public synchronized void runCompleted() {}
+
+    @Override
     public void testSucceeded(ReportEntry report) {}
 
     @Override

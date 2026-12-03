@@ -98,6 +98,15 @@ public abstract class ForkChannel implements Closeable {
             ReadableByteChannel stdOut)
             throws IOException, InterruptedException;
 
+    /**
+     * Called with the forked process right after it has started, so the channel can tell whether the fork is still
+     * running. Does nothing by default.
+     *
+     * @param process the forked process
+     * @since 3.7.0
+     */
+    public void setForkedProcess(@Nonnull Process process) {}
+
     @Nonnull
     protected ForkNodeArguments getArguments() {
         return arguments;

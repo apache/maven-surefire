@@ -18,12 +18,24 @@
  */
 package lastfailed;
 
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class CTest {
+    @BeforeAll
+    static void failsBeforeAll() {
+        assertTrue(!Boolean.getBoolean("failBeforeAll"), "failBeforeAll is set");
+    }
+
+    @AfterAll
+    static void failsAfterAll() {
+        assertTrue(!Boolean.getBoolean("failAfterAll"), "failAfterAll is set");
+    }
+
     @Test
     public void passes() {}
 

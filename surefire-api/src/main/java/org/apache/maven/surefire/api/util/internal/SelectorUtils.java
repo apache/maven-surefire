@@ -66,93 +66,6 @@ public final class SelectorUtils {
     private SelectorUtils() {}
 
     /**
-     * <p>Tests whether or not a given path matches the start of a given
-     * pattern up to the first "**".</p>
-     * <p>
-     * This is not a general purpose test and should only be used if you
-     * can live with false positives. For example, <code>pattern=**\a</code>
-     * and <code>str=b</code> will yield <code>true</code>.</p>
-     *
-     * @param pattern the pattern to match against. Must not be
-     *                <code>null</code>.
-     * @param str     the path to match, as a String. Must not be
-     *                <code>null</code>.
-     * @return whether or not a given path matches the start of a given
-     *         pattern up to the first "**"
-     */
-    public static boolean matchPatternStart(String pattern, String str) {
-        return matchPatternStart(pattern, str, true);
-    }
-
-    /**
-     * <p>Tests whether or not a given path matches the start of a given
-     * pattern up to the first "**".</p>
-     * <p>This is not a general purpose test and should only be used if you
-     * can live with false positives. For example, <code>pattern=**\a</code>
-     * and <code>str=b</code> will yield <code>true</code>.</p>
-     *
-     * @param pattern         the pattern to match against. Must not be
-     *                        <code>null</code>.
-     * @param str             the path to match, as a String. Must not be
-     *                        <code>null</code>.
-     * @param isCaseSensitive whether or not matching should be performed
-     *                        case sensitively
-     * @return whether or not a given path matches the start of a given
-     *         pattern up to the first "**"
-     */
-    public static boolean matchPatternStart(String pattern, String str, boolean isCaseSensitive) {
-        if (isRegexPrefixedPattern(pattern)) {
-            // FIXME: ICK! But we can't do partial matches for regex, so we have to reserve judgement until we have
-            // a file to deal with, or we can definitely say this is an exclusion...
-            return true;
-        } else {
-            if (isAntPrefixedPattern(pattern)) {
-                pattern = pattern.substring(
-                        ANT_HANDLER_PREFIX.length(), pattern.length() - PATTERN_HANDLER_SUFFIX.length());
-            }
-
-            String altPattern = pattern.replace('\\', '/');
-            String altStr = str.replace('\\', '/');
-
-            return matchAntPathPatternStart(altPattern, altStr, "/", isCaseSensitive);
-        }
-    }
-
-    private static boolean matchAntPathPatternStart(
-            String pattern, String str, String separator, boolean isCaseSensitive) {
-        // When str starts with a File.separator, pattern has to start with a
-        // File.separator.
-        // When pattern starts with a File.separator, str has to start with a
-        // File.separator.
-        if (separatorPatternStartSlashMismatch(pattern, str, separator)) {
-            return false;
-        }
-
-        List<String> patDirs = tokenizePath(pattern, separator);
-        List<String> strDirs = tokenizePath(str, separator);
-
-        int patIdxStart = 0;
-        int patIdxEnd = patDirs.size() - 1;
-        int strIdxStart = 0;
-        int strIdxEnd = strDirs.size() - 1;
-
-        // up to first '**'
-        while (patIdxStart <= patIdxEnd && strIdxStart <= strIdxEnd) {
-            String patDir = patDirs.get(patIdxStart);
-            if ("**".equals(patDir)) {
-                break;
-            }
-            if (!match(patDir, strDirs.get(strIdxStart), isCaseSensitive)) {
-                return false;
-            }
-            patIdxStart++;
-            strIdxStart++;
-        }
-
-        return strIdxStart > strIdxEnd || patIdxStart <= patIdxEnd;
-    }
-
-    /**
      * Tests whether or not a given path matches a given pattern.
      *
      * @param pattern the pattern to match against. Must not be
@@ -509,12 +422,6 @@ public final class SelectorUtils {
         return ret;
     }
 
-    static boolean matchAntPathPatternStart(
-            MatchPattern pattern, String str, String separator, boolean isCaseSensitive) {
-        return !separatorPatternStartSlashMismatch(pattern, str, separator)
-                && matchAntPathPatternStart(pattern.getTokenizedPathString(), str, separator, isCaseSensitive);
-    }
-
     private static String[] tokenizePathToString(String path, String separator) {
         List<String> ret = new ArrayList<>();
         StringTokenizer st = new StringTokenizer(path, separator);
@@ -524,42 +431,8 @@ public final class SelectorUtils {
         return ret.toArray(new String[ret.size()]);
     }
 
-    private static boolean matchAntPathPatternStart(
-            String[] patDirs, String str, String separator, boolean isCaseSensitive) {
-        String[] strDirs = tokenizePathToString(str, separator);
-        return matchAntPathPatternStart(patDirs, strDirs, isCaseSensitive);
-    }
-
-    private static boolean matchAntPathPatternStart(
-            String[] patDirs, String[] tokenizedFileName, boolean isCaseSensitive) {
-
-        int patIdxStart = 0;
-        int patIdxEnd = patDirs.length - 1;
-        int strIdxStart = 0;
-        int strIdxEnd = tokenizedFileName.length - 1;
-
-        // up to first '**'
-        while (patIdxStart <= patIdxEnd && strIdxStart <= strIdxEnd) {
-            String patDir = patDirs[patIdxStart];
-            if (patDir.equals("**")) {
-                break;
-            }
-            if (!match(patDir, tokenizedFileName[strIdxStart], isCaseSensitive)) {
-                return false;
-            }
-            patIdxStart++;
-            strIdxStart++;
-        }
-
-        return strIdxStart > strIdxEnd || patIdxStart <= patIdxEnd;
-    }
-
     private static boolean separatorPatternStartSlashMismatch(MatchPattern matchPattern, String str, String separator) {
         return str.startsWith(separator) != matchPattern.startsWith(separator);
-    }
-
-    private static boolean separatorPatternStartSlashMismatch(String pattern, String str, String separator) {
-        return str.startsWith(separator) != pattern.startsWith(separator);
     }
 
     static boolean matchAntPathPattern(String[] patDirs, String[] strDirs, boolean isCaseSensitive) {

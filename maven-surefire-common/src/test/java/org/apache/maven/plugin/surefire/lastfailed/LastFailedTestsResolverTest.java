@@ -23,7 +23,9 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 import org.apache.maven.plugin.surefire.lastfailed.LastFailedTests.Selection;
 import org.apache.maven.plugin.surefire.log.api.NullConsoleLogger;
@@ -148,6 +150,189 @@ class LastFailedTestsResolverTest {
     }
 
     @Test
+    void keepsNestedFailuresInsideTheTestParameter() throws IOException {
+        report("pkg.FooTest", failed("pkg.FooTest$Inner", "m"));
+        report("pkg.BarTest", failed("pkg.BarTest$Inner", "m"));
+        List<String> scannedClasses = asList("pkg.FooTest", "pkg.BarTest");
+
+        // -Dtest=FooTest runs the nested classes of FooTest too
+        LastFailedTests result = resolve(scannedClasses, new TestListResolver("FooTest"));
+        assertThat(result.getTests()).isEqualTo("pkg.FooTest$Inner#m");
+
+        result = resolve(scannedClasses, new TestListResolver("FooTest#other"));
+        assertThat(result.getSelection()).isEqualTo(Selection.NOTHING);
+    }
+
+    @Test
+    void runsTheWholeNestedClassWhenItFailedOutsideATest() throws IOException {
+        report("pkg.FooTest", error("pkg.FooTest$Inner", "initializationError"));
+
+        LastFailedTests result = resolve(singletonList("pkg.FooTest"), new TestListResolver("FooTest"));
+
+        assertThat(result.getTests()).isEqualTo("pkg.FooTest$Inner");
+        assertThat(result.getFailedClasses()).isEqualTo(1);
+    }
+
+    @Test
+    void leavesNestedFailuresOutWhenTheTestParameterNamesMethods() throws IOException {
+        report("pkg.FooTest", failed("pkg.FooTest$Inner", "m"), error("pkg.FooTest$Other", "initializationError"));
+        report("pkg.BarTest", failed("pkg.BarTest", "x"));
+        List<String> scannedClasses = asList("pkg.FooTest", "pkg.BarTest");
+
+        // once a method is named, the fork checks each test by its own class: FooTest#m doesn't take in
+        // FooTest$Inner#m, and FooTest,BarTest#x runs nothing of the nested classes of FooTest
+        assertThat(resolve(scannedClasses, new TestListResolver("FooTest#m")).getSelection())
+                .isEqualTo(Selection.NOTHING);
+        assertThat(resolve(scannedClasses, new TestListResolver("FooTest,BarTest#x"))
+                        .getTests())
+                .isEqualTo("pkg.BarTest#x");
+    }
+
+    @Test
+    void keepsTheExcludesOfNestedClasses() throws IOException {
+        report("pkg.FooTest", failed("pkg.FooTest$Inner", "m"), failed("pkg.FooTest$Inner$Deep", "n"));
+
+        LastFailedTests result = resolve(singletonList("pkg.FooTest"), new TestListResolver("FooTest,!FooTest$Inner"));
+
+        // the exclude goes to the next run too, so FooTest$Inner#m would be left out there.
+        // FooTest$Inner$Deep sits inside the excluded class, so it's left out as well.
+        assertThat(result.getSelection()).isEqualTo(Selection.NOTHING);
+
+        // also when a wildcard takes FooTest$Inner$Deep in, or when there are only excludes
+        assertThat(resolve(singletonList("pkg.FooTest"), new TestListResolver("FooTest*,!FooTest$Inner"))
+                        .getSelection())
+                .isEqualTo(Selection.NOTHING);
+        assertThat(resolve(singletonList("pkg.FooTest"), new TestListResolver("!FooTest$Inner"))
+                        .getSelection())
+                .isEqualTo(Selection.NOTHING);
+    }
+
+    @Test
+    void picksTheSameTestsEveryTime() throws IOException {
+        // FooTest$A is in two reports: in the one of FooTest, which runs whole, and in its own
+        report("pkg.FooTest", error("pkg.FooTest", "executionError"), failed("pkg.FooTest$A", "m"));
+        report("pkg.FooTest$A", failed("pkg.FooTest$A", "m"));
+
+        Set<String> results = new HashSet<>();
+        for (int i = 0; i < 20; i++) {
+            results.add(resolve(singletonList("pkg.FooTest"), NO_FILTER).getTests());
+        }
+
+        assertThat(results).containsExactly("pkg.FooTest");
+    }
+
+    @Test
+    void leavesOutNestedClassesWithTheirOwnReport() throws IOException {
+        // a static nested class, or a class with a $ in its name, runs on its own and not with FooTest
+        report("pkg.FooTest$SlowTest", failed("pkg.FooTest$SlowTest", "m"));
+
+        LastFailedTests result = resolve(singletonList("pkg.FooTest"), new TestListResolver("FooTest"));
+
+        assertThat(result.getSelection()).isEqualTo(Selection.NOTHING);
+    }
+
+    @Test
+    void runsTheNestedClassesOfAWholeClass() throws IOException {
+        report("pkg.FooTest", error("pkg.FooTest", "executionError"), failed("pkg.FooTest$Inner", "m"));
+
+        // FooTest runs whole, FooTest$Inner with it. Naming FooTest$Inner#m would leave its other tests out.
+        assertThat(resolve(singletonList("pkg.FooTest"), new TestListResolver("FooTest"))
+                        .getTests())
+                .isEqualTo("pkg.FooTest");
+        assertThat(resolve(singletonList("pkg.FooTest"), NO_FILTER).getTests()).isEqualTo("pkg.FooTest");
+
+        // naming BarTest#x would turn on the fork's method filter and leave out FooTest$Inner, so BarTest runs whole
+        // too, BarTest$Inner with it
+        report("pkg.BarTest", failed("pkg.BarTest", "x"), failed("pkg.BarTest$Inner", "y"));
+        LastFailedTests result = resolve(asList("pkg.FooTest", "pkg.BarTest"), NO_FILTER);
+        assertThat(result.getTests()).isEqualTo("pkg.FooTest,pkg.BarTest");
+        assertThat(result.getFailedMethods()).isEqualTo(2);
+    }
+
+    @Test
+    void runsWholeClassesWhenTheBeforeAllOfAClassFailed() throws IOException {
+        // the @BeforeAll of FooTest failed, so its nested classes never ran and the report doesn't list them
+        report("pkg.FooTest", error("pkg.FooTest", "initializationError"));
+        report("pkg.BarTest", failed("pkg.BarTest", "x"), passed("pkg.BarTest", "z"));
+
+        LastFailedTests result = resolve(asList("pkg.FooTest", "pkg.BarTest"), NO_FILTER);
+
+        // naming BarTest#x would turn on the fork's method filter and leave out the nested tests of FooTest
+        assertThat(result.getTests()).isEqualTo("pkg.FooTest,pkg.BarTest");
+        assertThat(new TestListResolver(result.getTests()).hasMethodPatterns()).isFalse();
+        assertThat(result.getFailedClasses()).isEqualTo(1);
+        assertThat(result.getFailedMethods()).isEqualTo(1);
+    }
+
+    @Test
+    void runsWholeClassesWhenTheBeforeAllOfANestedClassFailed() throws IOException {
+        // the @BeforeAll of FooTest$Inner failed, so FooTest$Inner$Deeper never ran and the report doesn't list it
+        report("pkg.FooTest", passed("pkg.FooTest", "a"), error("pkg.FooTest$Inner", "initializationError"));
+        report("pkg.BarTest", failed("pkg.BarTest", "x"));
+
+        LastFailedTests result = resolve(asList("pkg.FooTest", "pkg.BarTest"), NO_FILTER);
+
+        assertThat(result.getTests()).isEqualTo("pkg.FooTest$Inner,pkg.BarTest");
+        assertThat(new TestListResolver(result.getTests()).hasMethodPatterns()).isFalse();
+    }
+
+    @Test
+    void runsAllNestedTestsOfAWholeClassNextToOtherFailures() throws IOException {
+        report(
+                "pkg.FooTest",
+                passed("pkg.FooTest", "a"),
+                error("pkg.FooTest", "executionError"),
+                failed("pkg.FooTest$Inner", "m"),
+                passed("pkg.FooTest$Inner", "other"),
+                passed("pkg.FooTest$Other", "y"));
+        report("pkg.BarTest", failed("pkg.BarTest", "x"), passed("pkg.BarTest", "z"));
+        List<String> scannedClasses = asList("pkg.FooTest", "pkg.BarTest");
+
+        LastFailedTests result = resolve(scannedClasses, new TestListResolver("FooTest,BarTest"));
+
+        // no method named, so the fork's method filter stays off and FooTest runs with all its nested classes.
+        // BarTest#z runs again too, that's the price.
+        assertThat(result.getTests()).isEqualTo("pkg.FooTest,pkg.BarTest");
+        assertThat(result.getFailedMethods()).isEqualTo(1);
+
+        // the exclude goes to the next run too
+        result = resolve(scannedClasses, new TestListResolver("FooTest,BarTest,!FooTest$Other"));
+        assertThat(result.getTests()).isEqualTo("pkg.FooTest,pkg.BarTest,!FooTest$Other");
+        TestListResolver filter = new TestListResolver(result.getTests());
+        assertThat(filter.shouldRun("pkg/FooTest$Other.class", "y")).isFalse();
+
+        // with a method in -Dtest the nested classes of FooTest didn't run in the first place
+        assertThat(resolve(scannedClasses, new TestListResolver("FooTest,BarTest#x"))
+                        .getTests())
+                .isEqualTo("pkg.FooTest,pkg.BarTest#x");
+    }
+
+    @Test
+    void runsAllNestedTestsOfAnUnfinishedClassNextToOtherFailures() throws IOException {
+        marker.write(asList("pkg.FooTest", "pkg.BarTest"));
+        long runStart = System.currentTimeMillis() - 60_000;
+        assertThat(marker.getFile().setLastModified(runStart)).isTrue();
+        // BarTest finished before the run stopped, FooTest never did and has no report
+        setLastModified(report("pkg.BarTest", failed("pkg.BarTest", "x")), runStart + 10_000);
+        List<String> scannedClasses = asList("pkg.FooTest", "pkg.BarTest");
+        TestListResolver userFilter = new TestListResolver("FooTest,BarTest");
+
+        LastFailedTests result = resolve(scannedClasses, userFilter);
+
+        // FooTest$* would also pick a static FooTest$SlowTest, which -Dtest=FooTest,BarTest left out
+        assertThat(result.getTests()).isEqualTo("pkg.FooTest,pkg.BarTest");
+        assertThat(result.getUnfinishedClasses()).isEqualTo(1);
+        assertThat(result.getFailedMethods()).isEqualTo(1);
+        TestListResolver filter = new TestListResolver(result.getTests());
+        assertThat(filter.hasMethodPatterns()).isFalse();
+        assertThat(filter.shouldRun("pkg/FooTest$SlowTest.class", null)).isFalse();
+
+        // a report from an earlier run, filtered on a method, doesn't list all the nested classes either
+        setLastModified(report("pkg.FooTest", passed("pkg.FooTest$Inner", "m")), runStart - 10_000);
+        assertThat(resolve(scannedClasses, userFilter).getTests()).isEqualTo("pkg.FooTest,pkg.BarTest");
+    }
+
+    @Test
     void removesTheReportNameSuffix() throws IOException {
         report("pkg.FooTest-jdk17", failed("pkg.FooTest(jdk17)", "b"));
 
@@ -156,6 +341,58 @@ class LastFailedTestsResolverTest {
                 .resolve(singletonList("pkg.FooTest"), NO_FILTER);
 
         assertThat(result.getTests()).isEqualTo("pkg.FooTest#b");
+    }
+
+    @Test
+    void runsFailuresNestedInTheSelectedNestedClass() throws IOException {
+        report("pkg.FooTest", failed("pkg.FooTest$Inner$Deep", "m"));
+
+        // -Dtest=FooTest$Inner runs FooTest$Inner$Deep too
+        LastFailedTests result = resolve(singletonList("pkg.FooTest$Inner"), new TestListResolver("FooTest$Inner"));
+
+        assertThat(result.getTests()).isEqualTo("pkg.FooTest$Inner$Deep#m");
+    }
+
+    @Test
+    void runsTheNestedClassesOfAWholeNestedClass() throws IOException {
+        report("pkg.FooTest", error("pkg.FooTest$Inner", "executionError"), failed("pkg.FooTest$Inner$Deep", "m"));
+
+        LastFailedTests result = resolve(singletonList("pkg.FooTest"), new TestListResolver("FooTest"));
+
+        assertThat(result.getTests()).isEqualTo("pkg.FooTest$Inner");
+    }
+
+    @Test
+    void leavesNestedFailuresOutWhenTheReportIsNamedOtherwise() throws IOException {
+        // usePhrasedFileName: the report is named after a display name, so we can't tell how FooTest$Inner ran
+        report("Orders", failed("pkg.FooTest$Inner", "m"));
+
+        LastFailedTests result = resolve(singletonList("pkg.FooTest"), new TestListResolver("FooTest"));
+
+        assertThat(result.getSelection()).isEqualTo(Selection.NOTHING);
+    }
+
+    @Test
+    void keepsNestedFailuresWithAReportNameSuffix() throws IOException {
+        report("pkg.FooTest-jdk17", failed("pkg.FooTest$Inner(jdk17)", "m"));
+
+        LastFailedTests result = new LastFailedTestsResolver(
+                        reportsDirectory, marker, "jdk17", false, false, new NullConsoleLogger())
+                .resolve(singletonList("pkg.FooTest"), new TestListResolver("FooTest"));
+
+        assertThat(result.getTests()).isEqualTo("pkg.FooTest$Inner#m");
+    }
+
+    @Test
+    void keepsNestedFailuresWithASuffixThatIsNoValidFileName() throws IOException {
+        // the report file name has the brackets of the suffix replaced, the class names in it don't
+        report("pkg.FooTest-jdk_17_", failed("pkg.FooTest$Inner(jdk(17))", "m"));
+
+        LastFailedTests result = new LastFailedTestsResolver(
+                        reportsDirectory, marker, "jdk(17)", false, false, new NullConsoleLogger())
+                .resolve(singletonList("pkg.FooTest"), new TestListResolver("FooTest"));
+
+        assertThat(result.getTests()).isEqualTo("pkg.FooTest$Inner#m");
     }
 
     @Test
@@ -240,6 +477,16 @@ class LastFailedTestsResolverTest {
     }
 
     @Test
+    void leavesOutUnfinishedClassesOutsideTheTestParameter() throws IOException {
+        // the stopped run wrote no report, so nothing says FooTest$SlowTest runs with FooTest
+        marker.write(singletonList("pkg.FooTest$SlowTest"));
+
+        LastFailedTests result = resolve(singletonList("pkg.FooTest"), new TestListResolver("FooTest"));
+
+        assertThat(result.getSelection()).isEqualTo(Selection.NOTHING);
+    }
+
+    @Test
     void runsTheWholeUnfinishedClassWhenTheTestParameterUsesARegex() throws IOException {
         marker.write(singletonList("pkg.FooTest"));
 
@@ -296,6 +543,18 @@ class LastFailedTestsResolverTest {
         assertThat(LastFailedTestsResolver.toMethodName("", "pkg.FooTest")).isNull();
         assertThat(LastFailedTestsResolver.toMethodName("1test", "pkg.FooTest")).isNull();
         assertThat(LastFailedTestsResolver.toMethodName("a+b", "pkg.FooTest")).isNull();
+    }
+
+    @Test
+    void listsTheEnclosingClassesFromTheReportClass() {
+        assertThat(LastFailedTestsResolver.enclosingClasses("pkg.A$B$C", "pkg.A"))
+                .containsExactly("pkg.A", "pkg.A$B");
+        assertThat(LastFailedTestsResolver.enclosingClasses("pkg.A$B", "pkg.A")).containsExactly("pkg.A");
+        assertThat(LastFailedTestsResolver.enclosingClasses("pkg.A", "pkg.A")).isEmpty();
+        assertThat(LastFailedTestsResolver.enclosingClasses("pkg.AB$C", "pkg.A"))
+                .isEmpty();
+        assertThat(LastFailedTestsResolver.enclosingClasses("pkg.A$B", "Orders"))
+                .isEmpty();
     }
 
     @Test

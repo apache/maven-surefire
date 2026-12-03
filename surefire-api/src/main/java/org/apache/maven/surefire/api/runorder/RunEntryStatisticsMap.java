@@ -21,11 +21,13 @@ package org.apache.maven.surefire.api.runorder;
 import java.io.BufferedWriter;
 import java.io.File;
 import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.OutputStreamWriter;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -41,6 +43,8 @@ import org.apache.maven.surefire.api.util.internal.ClassMethod;
 
 import static java.lang.Integer.parseInt;
 import static java.nio.charset.StandardCharsets.UTF_8;
+import static java.nio.file.StandardCopyOption.ATOMIC_MOVE;
+import static java.nio.file.StandardCopyOption.REPLACE_EXISTING;
 import static java.util.Collections.sort;
 import static org.apache.maven.surefire.api.util.internal.StringUtils.NL;
 
@@ -120,11 +124,23 @@ public final class RunEntryStatisticsMap {
     }
 
     public void serialize(File statsFile) throws IOException {
-        if (statsFile.isFile()) {
-            //noinspection ResultOfMethodCallIgnored
-            statsFile.delete();
+        // write a temp file next to the stats file and move it in place, so a killed build can't leave half a file
+        Path target = statsFile.getAbsoluteFile().toPath();
+        Path tmp = Files.createTempFile(target.getParent(), statsFile.getName(), ".tmp");
+        try {
+            write(tmp);
+            try {
+                Files.move(tmp, target, REPLACE_EXISTING, ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(tmp, target, REPLACE_EXISTING);
+            }
+        } finally {
+            Files.deleteIfExists(tmp);
         }
-        OutputStream os = new FileOutputStream(statsFile);
+    }
+
+    private void write(Path file) throws IOException {
+        OutputStream os = Files.newOutputStream(file);
         try (BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(os, UTF_8), 64 * 1024)) {
             List<RunEntryStatistics> items = new ArrayList<>(runEntryStatistics.values());
             sort(items, new RunCountComparator());

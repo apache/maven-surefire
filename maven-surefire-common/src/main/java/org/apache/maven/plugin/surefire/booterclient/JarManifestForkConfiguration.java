@@ -107,6 +107,7 @@ public final class JarManifestForkConfiguration extends AbstractClasspathForkCon
         try {
             File jar =
                     createJar(toCompleteClasspath(config), booterThatHasMainMethod, workingDirectory, dumpLogDirectory);
+            cli.addTempFile(jar);
             cli.createArg().setValue("-jar");
             cli.createArg().setValue(escapeToPlatformPath(jar.getAbsolutePath()));
         } catch (IOException e) {
@@ -131,9 +132,11 @@ public final class JarManifestForkConfiguration extends AbstractClasspathForkCon
             @Nonnull File workingDirectory,
             @Nonnull File dumpLogDirectory)
             throws IOException {
-        File file = TempFileManager.instance(getTempDirectory()).createTempFile("surefirebooter", ".jar");
+        TempFileManager tempFiles = TempFileManager.instance(getTempDirectory());
+        File file = tempFiles.createTempFile("surefirebooter", ".jar");
         if (!isDebug()) {
-            file.deleteOnExit();
+            // like File.deleteOnExit(), but the file is forgotten once the fork has deleted it
+            tempFiles.setDeleteOnExit(true);
         }
         Path parent = file.getParentFile().toPath();
         Path workingDirectoryPath = workingDirectory.toPath().toAbsolutePath().normalize();

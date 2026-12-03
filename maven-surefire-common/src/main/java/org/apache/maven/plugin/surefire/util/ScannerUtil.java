@@ -28,12 +28,6 @@ final class ScannerUtil {
         throw new IllegalStateException("not instantiable constructor");
     }
 
-    @Deprecated
-    private static final String FS = System.getProperty("file.separator");
-
-    @Deprecated
-    private static final boolean IS_NON_UNIX_FS = (!FS.equals("/"));
-
     @Nonnull
     public static String convertJarFileResourceToJavaClassName(@Nonnull String test) {
         return StringUtils.removeEnd(test, ".class").replace("/", ".");
@@ -41,11 +35,5 @@ final class ScannerUtil {
 
     public static boolean isJavaClassFile(String file) {
         return file.endsWith(".class");
-    }
-
-    @Deprecated
-    @Nonnull
-    public static String convertSlashToSystemFileSeparator(@Nonnull String path) {
-        return (IS_NON_UNIX_FS ? path.replace("/", FS) : path);
     }
 }
