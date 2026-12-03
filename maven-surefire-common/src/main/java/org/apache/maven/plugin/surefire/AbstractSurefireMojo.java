@@ -1292,7 +1292,9 @@ public abstract class AbstractSurefireMojo extends AbstractMojo implements Suref
     }
 
     List<Artifact> getProjectTestArtifacts() {
-        return project.getTestArtifacts();
+        return project.getArtifacts().stream()
+                .filter(artifact -> artifact.getArtifactHandler().isAddedToClasspath())
+                .collect(Collectors.toList());
     }
 
     DefaultScanResult scanDependencies() throws MojoFailureException {
