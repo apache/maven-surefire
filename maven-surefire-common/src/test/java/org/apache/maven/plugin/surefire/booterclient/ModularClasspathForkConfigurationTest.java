@@ -44,6 +44,7 @@ import static java.nio.file.Files.readAllLines;
 import static java.util.Arrays.asList;
 import static java.util.Collections.singleton;
 import static java.util.Collections.singletonList;
+import static org.apache.maven.plugin.surefire.SurefireHelper.escapeToPlatformPath;
 import static org.apache.maven.surefire.booter.Classpath.emptyClasspath;
 import static org.apache.maven.surefire.shared.lang3.StringUtils.replace;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -157,7 +158,10 @@ public class ModularClasspathForkConfigurationTest {
         assertThat(cli.getArguments()).isNotNull();
         assertThat(cli.getArguments()).hasSize(1);
         assertThat(cli.getArguments()[0]).startsWith("@");
-        File argFile = new File(cli.getArguments()[0].substring(1));
+        // the file behind the argument: on Windows a long path gets a \\?\ prefix in the argument
+        assertThat(cli.getTempFiles()).hasSize(1);
+        File argFile = cli.getTempFiles().get(0);
+        assertThat(cli.getArguments()[0]).isEqualTo("@" + escapeToPlatformPath(argFile.getAbsolutePath()));
         assertThat(argFile).isFile();
         List<String> argsFileLines2 = readAllLines(argFile.toPath(), UTF_8);
         assertThat(argsFileLines2).hasSize(13);

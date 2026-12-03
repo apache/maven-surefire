@@ -117,6 +117,7 @@ public class ModularClasspathForkConfiguration extends DefaultForkConfiguration 
                     startClass,
                     isMainDescriptor,
                     config.getJpmsArguments());
+            cli.addTempFile(argsFile);
 
             cli.createArg().setValue("@" + escapeToPlatformPath(argsFile.getAbsolutePath()));
         } catch (IOException e) {
@@ -137,11 +138,13 @@ public class ModularClasspathForkConfiguration extends DefaultForkConfiguration 
             boolean isMainDescriptor,
             @Nonnull List<String[]> providerJpmsArguments)
             throws IOException {
-        File surefireArgs = TempFileManager.instance(getTempDirectory()).createTempFile("surefireargs", "");
+        TempFileManager tempFiles = TempFileManager.instance(getTempDirectory());
+        File surefireArgs = tempFiles.createTempFile("surefireargs", "");
         if (isDebug()) {
             getLogger().debug("Path to args file: " + surefireArgs.getCanonicalPath());
         } else {
-            surefireArgs.deleteOnExit();
+            // like File.deleteOnExit(), but the file is forgotten once the fork has deleted it
+            tempFiles.setDeleteOnExit(true);
         }
 
         try (FileWriter io = new FileWriter(surefireArgs)) {

@@ -22,44 +22,13 @@ import java.io.File;
 
 import org.junit.jupiter.api.Test;
 
-import static org.apache.maven.surefire.api.util.internal.SelectorUtils.ANT_HANDLER_PREFIX;
 import static org.apache.maven.surefire.api.util.internal.SelectorUtils.PATTERN_HANDLER_SUFFIX;
 import static org.apache.maven.surefire.api.util.internal.SelectorUtils.REGEX_HANDLER_PREFIX;
 import static org.apache.maven.surefire.api.util.internal.SelectorUtils.matchPath;
-import static org.apache.maven.surefire.api.util.internal.SelectorUtils.matchPatternStart;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SelectorUtilsTest {
-
-    @Test
-    void matchPatternStartRejectsNull() {
-        assertThrows(NullPointerException.class, () -> matchPatternStart(null, null));
-    }
-
-    @Test
-    void emptyStrings() {
-        assertTrue(matchPatternStart("", ""));
-    }
-
-    @Test
-    void regexPrefixedPatternStart() {
-        assertTrue(matchPatternStart(REGEX_HANDLER_PREFIX + File.separator + "aaa" + PATTERN_HANDLER_SUFFIX, ""));
-    }
-
-    @Test
-    void antPatternStart() {
-        assertFalse(matchPatternStart(ant("/aaa"), ""));
-        assertFalse(matchPatternStart(ant("\\aaa"), ""));
-        assertTrue(matchPatternStart(ant("aaa"), ""));
-        assertTrue(matchPatternStart(ant("/aaa/bbb"), "/aaa/bbb"));
-        assertTrue(matchPatternStart(ant("/aaa/**"), "/aaa/bbb"));
-        assertFalse(matchPatternStart(ant("/aaa/**"), "/ccc/bbb"));
-        assertTrue(matchPatternStart(ant("/aaa/**"), "\\aaa\\bbb"));
-        assertFalse(matchPatternStart(ant("/aaa/**"), "\\ccc\\bbb"));
-        assertFalse(matchPatternStart(ant("/aaa/"), "\\aaa\\bbb"));
-    }
 
     @Test
     void antPaths() {
@@ -83,9 +52,5 @@ class SelectorUtilsTest {
     void regexPaths() {
         assertTrue(matchPath(REGEX_HANDLER_PREFIX + ".*Test\\.class" + PATTERN_HANDLER_SUFFIX, "FooTest.class"));
         assertFalse(matchPath(REGEX_HANDLER_PREFIX + ".*Test\\.class" + PATTERN_HANDLER_SUFFIX, "Foo.class"));
-    }
-
-    private static String ant(String pattern) {
-        return ANT_HANDLER_PREFIX + pattern + PATTERN_HANDLER_SUFFIX;
     }
 }

@@ -34,9 +34,8 @@ import java.nio.channels.AsynchronousSocketChannel;
 import java.nio.channels.ReadableByteChannel;
 import java.nio.channels.WritableByteChannel;
 import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeoutException;
 
 import org.apache.maven.plugin.surefire.booterclient.output.NativeStdOutStreamConsumer;
 import org.apache.maven.surefire.api.event.Event;
@@ -52,14 +51,13 @@ import org.apache.maven.surefire.extensions.util.LineConsumerThread;
 import static java.net.StandardSocketOptions.SO_KEEPALIVE;
 import static java.net.StandardSocketOptions.SO_REUSEADDR;
 import static java.net.StandardSocketOptions.TCP_NODELAY;
-import static java.nio.channels.AsynchronousChannelGroup.withThreadPool;
 import static java.nio.channels.AsynchronousServerSocketChannel.open;
 import static java.nio.charset.StandardCharsets.US_ASCII;
+import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.apache.maven.surefire.api.util.internal.Channels.newBufferedChannel;
 import static org.apache.maven.surefire.api.util.internal.Channels.newChannel;
 import static org.apache.maven.surefire.api.util.internal.Channels.newInputStream;
 import static org.apache.maven.surefire.api.util.internal.Channels.newOutputStream;
-import static org.apache.maven.surefire.api.util.internal.DaemonThreadFactory.newDaemonThreadFactory;
 import static org.apache.maven.surefire.shared.lang3.StringUtils.isBlank;
 import static org.apache.maven.surefire.shared.lang3.StringUtils.isNotBlank;
 
@@ -78,23 +76,32 @@ import static org.apache.maven.surefire.shared.lang3.StringUtils.isNotBlank;
  * The channel is closed after the forked JVM has finished normally or the shutdown hook is executed in the plugin.
  */
 final class SurefireForkChannel extends ForkChannel {
-    private static final ExecutorService THREAD_POOL = Executors.newCachedThreadPool(newDaemonThreadFactory());
-
     private final AsynchronousServerSocketChannel server;
+    private final int zeroExitGraceSeconds;
     private final String localHost;
     private final int localPort;
     private final String sessionId;
     private final Bindings bindings = new Bindings(2);
     private volatile Future<AsynchronousSocketChannel> session;
     private volatile LineConsumerThread out;
+    private volatile Process process;
     private volatile CloseableDaemonThread commandReaderBindings;
     private volatile CloseableDaemonThread eventHandlerBindings;
     private volatile EventBindings eventBindings;
     private volatile CommandBindings commandBindings;
 
     SurefireForkChannel(@Nonnull ForkNodeArguments arguments) throws IOException {
+        this(arguments, 60);
+    }
+
+    /**
+     * @param zeroExitGraceSeconds how long the fork may still connect after it exited with code 0
+     */
+    SurefireForkChannel(@Nonnull ForkNodeArguments arguments, int zeroExitGraceSeconds) throws IOException {
         super(arguments);
-        server = open(withThreadPool(THREAD_POOL));
+        this.zeroExitGraceSeconds = zeroExitGraceSeconds;
+        // the JVM-wide default group; a group per fork was never shut down and leaked a thread and file handles
+        server = open();
         setTrueOptions(SO_REUSEADDR, TCP_NODELAY, SO_KEEPALIVE);
         InetAddress ip = InetAddress.getLoopbackAddress();
         server.bind(new InetSocketAddress(ip, 0), 1);
@@ -127,6 +134,11 @@ final class SurefireForkChannel extends ForkChannel {
         } catch (URISyntaxException e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    @Override
+    public void setForkedProcess(@Nonnull Process process) {
+        this.process = process;
     }
 
     @Override
@@ -175,13 +187,24 @@ final class SurefireForkChannel extends ForkChannel {
     @Override
     public void close() throws IOException {
         //noinspection unused,EmptyTryBlock,EmptyTryBlock
-        try (Closeable c1 = getChannel();
-                Closeable c2 = server;
-                Closeable c3 = out) {
+        try (Closeable c1 = out;
+                Closeable c2 = server) {
             // only close all channels
-        } catch (InterruptedException e) {
-            Throwable cause = e.getCause();
-            throw cause instanceof IOException ? (IOException) cause : new IOException(cause);
+        } finally {
+            closeClient();
+        }
+    }
+
+    // The server is closed first, so a pending accept() has ended. Never wait here: the fork may not have connected.
+    private void closeClient() throws IOException {
+        if (session != null && session.isDone()) {
+            try {
+                session.get().close();
+            } catch (ExecutionException e) {
+                // the fork never connected, nothing to close
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
         }
     }
 
@@ -271,11 +294,26 @@ final class SurefireForkChannel extends ForkChannel {
     }
 
     private AsynchronousSocketChannel getChannel() throws InterruptedException, IOException {
-        try {
-            return session == null ? null : session.get();
-        } catch (ExecutionException e) {
-            Throwable cause = e.getCause();
-            throw cause instanceof IOException ? (IOException) cause : new IOException(cause);
+        if (session == null) {
+            return null;
+        }
+        int secondsSinceExit = 0;
+        while (true) {
+            // Ask the process, not stdout: a fork may close its stdout and still connect later.
+            // Checked before waiting, so the fork still gets a second to connect.
+            boolean exited = process != null && !process.isAlive();
+            try {
+                return session.get(1L, SECONDS);
+            } catch (TimeoutException e) {
+                // exit 0 gets longer: a jvm wrapper script can start java in the background and exit 0
+                if (exited && (process.exitValue() != 0 || ++secondsSinceExit >= zeroExitGraceSeconds)) {
+                    throw new IOException(
+                            "The forked VM exited with code " + process.exitValue() + " before connecting to Maven.");
+                }
+            } catch (ExecutionException e) {
+                Throwable cause = e.getCause();
+                throw cause instanceof IOException ? (IOException) cause : new IOException(cause);
+            }
         }
     }
 }

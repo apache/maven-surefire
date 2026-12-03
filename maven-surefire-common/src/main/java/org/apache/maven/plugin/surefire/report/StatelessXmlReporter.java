@@ -33,7 +33,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
-import java.util.StringTokenizer;
 import java.util.concurrent.ConcurrentLinkedDeque;
 
 import org.apache.maven.plugin.surefire.booterclient.output.InPluginProcessDumpSingleton;
@@ -45,6 +44,8 @@ import org.apache.maven.surefire.shared.xml.XMLWriter;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.apache.maven.plugin.surefire.report.DefaultReporterFactory.TestResultType;
 import static org.apache.maven.plugin.surefire.report.FileReporterUtils.stripIllegalFilenameChars;
+import static org.apache.maven.plugin.surefire.report.ReportEntryType.ERROR;
+import static org.apache.maven.plugin.surefire.report.ReportEntryType.FAILURE;
 import static org.apache.maven.plugin.surefire.report.ReportEntryType.SKIPPED;
 import static org.apache.maven.plugin.surefire.report.ReportEntryType.SUCCESS;
 import static org.apache.maven.surefire.shared.lang3.StringUtils.isBlank;
@@ -218,7 +219,13 @@ public class StatelessXmlReporter implements StatelessReportEventListener<Wrappe
             String testClassName = methodEntry.getSourceName();
             Map<TestMethodKey, List<WrappedReportEntry>> stats =
                     classMethodStatistics.computeIfAbsent(testClassName, k -> new LinkedHashMap<>());
-            TestMethodKey methodKey = new TestMethodKey(methodEntry.getClassMethodName(), methodEntry.getTestRunId());
+            String keyName = methodEntry.getClassMethodName();
+            String failedClass = methodEntry.getOriginalSourceQualifiedName();
+            // Sibling nested classes report their setUp failure with the same name and run id
+            if ("initializationError".equals(methodEntry.getName()) && failedClass != null) {
+                keyName = failedClass + "." + methodEntry.getName();
+            }
+            TestMethodKey methodKey = new TestMethodKey(keyName, methodEntry.getTestRunId());
             List<WrappedReportEntry> methodRuns = stats.computeIfAbsent(methodKey, k -> new ArrayList<>());
             methodRuns.add(methodEntry);
         }
@@ -396,7 +403,7 @@ public class StatelessXmlReporter implements StatelessReportEventListener<Wrappe
 
     /**
      * Determines the final result type for a test method, applying special handling for @BeforeAll failures.
-     * If a @BeforeAll fails but any actual test methods succeed (on a later rerun), it's classified as a FLAKE.
+     * If a @BeforeAll fails but a test of that same class succeeds on a later rerun, it's classified as a FLAKE.
      * <p>
      * AfterAll/AfterClass failures are reported as {@code executionError} by the JUnit Platform provider and
      * are intentionally <em>not</em> covered here — they must remain errors (#3412).
@@ -418,19 +425,32 @@ public class StatelessXmlReporter implements StatelessReportEventListener<Wrappe
         // surface with an empty name and must remain errors (#3412).
         if (("null".equals(methodName) || "initializationError".equals(methodName))
                 && (resultType == TestResultType.ERROR || resultType == TestResultType.FAILURE)) {
-            // Check if any actual test methods succeeded (exclude synthetic class-level names)
-            boolean hasSuccessfulTestMethods = methodStatistics.values().stream()
-                    .filter(entries -> !entries.isEmpty()
-                            && isActualTestMethodName(entries.get(0).getName()))
-                    .anyMatch(entries ->
-                            entries.stream().anyMatch(reportEntry -> reportEntry.getReportEntryType() == SUCCESS));
+            // Several nested classes can share this entry: each one that failed needs a passing test of its own
+            boolean recovered = methodRuns.stream()
+                    .filter(run -> run.getReportEntryType() == ERROR || run.getReportEntryType() == FAILURE)
+                    .allMatch(failed -> hasPassingTestAfterBeforeAllFailure(failed, methodStatistics));
 
-            if (hasSuccessfulTestMethods) {
+            if (recovered) {
                 resultType = TestResultType.FLAKE;
             }
         }
 
         return resultType;
+    }
+
+    private static boolean hasPassingTestAfterBeforeAllFailure(
+            WrappedReportEntry failed, Map<TestMethodKey, List<WrappedReportEntry>> methodStatistics) {
+        // only actual test methods count, not synthetic class-level names
+        return methodStatistics.values().stream()
+                .filter(entries -> !entries.isEmpty()
+                        && isActualTestMethodName(entries.get(0).getName()))
+                .flatMap(List::stream)
+                .anyMatch(passed -> passed.getReportEntryType() == SUCCESS
+                        && DefaultReporterFactory.passedAfterBeforeAllFailure(
+                                failed.getOriginalSourceQualifiedName(),
+                                failed.getSourceName(),
+                                passed.getOriginalSourceQualifiedName(),
+                                passed.getSourceName()));
     }
 
     /**
@@ -589,16 +609,13 @@ public class StatelessXmlReporter implements StatelessReportEventListener<Wrappe
         if (report.getStackTraceWriter() != null) {
             //noinspection ThrowableResultOfMethodCallIgnored
             SafeThrowable t = report.getStackTraceWriter().getThrowable();
-            if (t != null) {
-                if (t.getMessage() != null) {
-                    int delimiter = stackTrace.indexOf(":");
-                    String type = delimiter == -1 ? stackTrace : stackTrace.substring(0, delimiter);
-                    ppw.addAttribute("type", type);
-                } else {
-                    if (isNotBlank(stackTrace)) {
-                        ppw.addAttribute("type", new StringTokenizer(stackTrace).nextToken());
-                    }
-                }
+            if (t != null && isNotBlank(stackTrace)) {
+                // the first line is the exception's toString(), "class" or "class: message",
+                // and the frames below it have ':' too, so only look for the ':' on that line
+                String firstLine = stackTrace.split("\\R", 2)[0];
+                int delimiter = firstLine.indexOf(':');
+                String type = delimiter == -1 ? firstLine : firstLine.substring(0, delimiter);
+                ppw.addAttribute("type", type);
             }
         }
 
