@@ -28,13 +28,16 @@ import java.util.List;
 import java.util.Queue;
 
 import org.apache.maven.plugin.surefire.StartupReportConfiguration;
+import org.apache.maven.plugin.surefire.booterclient.output.DeserializedStacktraceWriter;
 import org.apache.maven.plugin.surefire.extensions.SurefireConsoleOutputReporter;
 import org.apache.maven.plugin.surefire.extensions.SurefireStatelessReporter;
 import org.apache.maven.plugin.surefire.extensions.SurefireStatelessTestsetInfoReporter;
 import org.apache.maven.plugin.surefire.log.api.ConsoleLogger;
 import org.apache.maven.plugin.surefire.report.DefaultReporterFactory.TestResultType;
 import org.apache.maven.surefire.api.report.ReporterFactoryOptions;
+import org.apache.maven.surefire.api.report.RunMode;
 import org.apache.maven.surefire.api.report.SafeThrowable;
+import org.apache.maven.surefire.api.report.SimpleReportEntry;
 import org.apache.maven.surefire.api.report.StackTraceWriter;
 import org.apache.maven.surefire.api.report.TestOutputReportEntry;
 import org.apache.maven.surefire.api.report.TestReportListener;
@@ -42,17 +45,24 @@ import org.apache.maven.surefire.api.suite.RunResult;
 import org.apache.maven.surefire.report.RunStatistics;
 import org.apache.maven.surefire.shared.utils.logging.MessageUtils;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.util.Arrays.asList;
 import static java.util.Collections.emptyList;
+import static java.util.Collections.emptyMap;
 import static org.apache.maven.plugin.surefire.report.DefaultReporterFactory.getTestResultType;
+import static org.apache.maven.surefire.api.report.RunMode.NORMAL_RUN;
+import static org.apache.maven.surefire.api.report.RunMode.RERUN_TEST_AFTER_FAILURE;
+import static org.apache.maven.surefire.api.util.internal.ObjectUtils.systemProps;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.startsWith;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -78,6 +88,10 @@ public class DefaultReporterFactoryTest {
     private static final String TEST_BEFORE_ALL_ERROR = "com.example.AlwaysFailClass";
 
     private static final String TEST_ERROR_SUFFIX = "-- Time elapsed: 292.2 s <<< ERROR!";
+
+    private static final String OUTER_CLASS = "pkg.OuterTest";
+
+    private static final String NESTED_CLASS = OUTER_CLASS + "$Inner";
 
     @Test
     public void testMergeTestHistoryResult() throws Exception {
@@ -328,6 +342,250 @@ public class DefaultReporterFactoryTest {
         assertEquals(1, mergedStatistics.getFailures());
         assertEquals(0, mergedStatistics.getFlakes());
         assertEquals(1, mergedStatistics.getSkipped());
+    }
+
+    @Test
+    public void nestedBeforeAllFailingOnEveryRunIsAnErrorEvenIfAnOuterTestPassed() {
+        MessageUtils.setColorEnabled(false);
+        DummyTestReporter reporter = new DummyTestReporter();
+        DefaultReporterFactory factory = newRerunReporterFactory("tmp-nested-beforeall-error", reporter);
+        TestSetRunListener listener = (TestSetRunListener) factory.createTestReportListener();
+
+        runTestSet(listener, NORMAL_RUN, passed(NORMAL_RUN, 1L, OUTER_CLASS, "passes"), nestedSetUpFailed(NORMAL_RUN));
+        runTestSet(listener, RERUN_TEST_AFTER_FAILURE, nestedSetUpFailed(RERUN_TEST_AFTER_FAILURE));
+
+        RunStatistics statistics = factory.getGlobalRunStatistics();
+        assertEquals(1, statistics.getErrors());
+        assertEquals(0, statistics.getFlakes());
+
+        reporter.reset();
+        factory.printTestFailures(TestResultType.ERROR);
+        assertEquals(
+                asList("Errors: ", NESTED_CLASS + ".<beforeAll>", "  Run 1: setUp failed", "  Run 2: setUp failed", ""),
+                reporter.getMessages());
+    }
+
+    @Test
+    public void nestedBeforeAllPassingOnRerunIsAFlake() {
+        DefaultReporterFactory factory = newRerunReporterFactory("tmp-nested-beforeall-flake", new DummyTestReporter());
+        TestSetRunListener listener = (TestSetRunListener) factory.createTestReportListener();
+
+        runTestSet(listener, NORMAL_RUN, passed(NORMAL_RUN, 1L, OUTER_CLASS, "passes"), nestedSetUpFailed(NORMAL_RUN));
+        runTestSet(listener, RERUN_TEST_AFTER_FAILURE, passed(RERUN_TEST_AFTER_FAILURE, 3L, NESTED_CLASS, "t"));
+
+        RunStatistics statistics = factory.getGlobalRunStatistics();
+        assertEquals(0, statistics.getErrors());
+        assertEquals(1, statistics.getFlakes());
+    }
+
+    @Test
+    public void nestedBeforeAllIsAFlakeWhenItsTestOnlyPassesOnALaterRerun() {
+        MessageUtils.setColorEnabled(false);
+        DummyTestReporter reporter = new DummyTestReporter();
+        DefaultReporterFactory factory = newRerunReporterFactory("tmp-nested-beforeall-flaky-test", reporter, 2);
+        TestSetRunListener listener = (TestSetRunListener) factory.createTestReportListener();
+
+        runTestSet(listener, NORMAL_RUN, passed(NORMAL_RUN, 1L, OUTER_CLASS, "passes"), nestedSetUpFailed(NORMAL_RUN));
+        runTestSet(
+                listener,
+                RERUN_TEST_AFTER_FAILURE,
+                failed(RERUN_TEST_AFTER_FAILURE, 3L, NESTED_CLASS, "t", "t failed"));
+        runTestSet(listener, RERUN_TEST_AFTER_FAILURE, passed(RERUN_TEST_AFTER_FAILURE, 3L, NESTED_CLASS, "t"));
+
+        RunStatistics statistics = factory.getGlobalRunStatistics();
+        assertEquals(0, statistics.getErrors());
+        assertEquals(2, statistics.getFlakes());
+
+        // the failed run of the test is not part of the setUp history
+        reporter.reset();
+        factory.printTestFailures(TestResultType.FLAKE);
+        assertEquals(
+                asList(
+                        "Flakes: ",
+                        NESTED_CLASS + ".<beforeAll>",
+                        "  Run 1: setUp failed",
+                        "  Run 2: PASS",
+                        "",
+                        OUTER_CLASS + ".t",
+                        "  Run 1: t failed",
+                        "  Run 2: PASS",
+                        ""),
+                reporter.getMessages());
+    }
+
+    @Test
+    public void outerBeforeAllPassingOnRerunIsAFlakeWhenOnlyNestedTestsRun() {
+        DefaultReporterFactory factory = newRerunReporterFactory("tmp-outer-beforeall-flake", new DummyTestReporter());
+        TestSetRunListener listener = (TestSetRunListener) factory.createTestReportListener();
+
+        runTestSet(listener, NORMAL_RUN, setUpFailed(NORMAL_RUN, OUTER_CLASS));
+        runTestSet(listener, RERUN_TEST_AFTER_FAILURE, passed(RERUN_TEST_AFTER_FAILURE, 3L, NESTED_CLASS, "t"));
+
+        RunStatistics statistics = factory.getGlobalRunStatistics();
+        assertEquals(0, statistics.getErrors());
+        assertEquals(1, statistics.getFlakes());
+    }
+
+    @Test
+    public void nestedClassSkippedByAnAssumptionIsNoError() {
+        DefaultReporterFactory factory =
+                newRerunReporterFactory("tmp-nested-beforeall-skipped", new DummyTestReporter());
+        TestSetRunListener listener = (TestSetRunListener) factory.createTestReportListener();
+
+        SimpleReportEntry testSet = new SimpleReportEntry(NORMAL_RUN, 0L, OUTER_CLASS, null, null, null, systemProps());
+        listener.testSetStarting(testSet);
+        // like assumeTrue() in the @BeforeAll of another nested class: same name and run id as the failure below
+        listener.testSkipped(new SimpleReportEntry(
+                NORMAL_RUN,
+                2L,
+                OUTER_CLASS,
+                null,
+                OUTER_CLASS + "$Skipped",
+                "initializationError",
+                null,
+                null,
+                1,
+                "no docker",
+                emptyMap()));
+        listener.testError(nestedSetUpFailed(NORMAL_RUN));
+        listener.testSetCompleted(testSet);
+        runTestSet(listener, RERUN_TEST_AFTER_FAILURE, passed(RERUN_TEST_AFTER_FAILURE, 3L, NESTED_CLASS, "t"));
+
+        RunStatistics statistics = factory.getGlobalRunStatistics();
+        assertEquals(0, statistics.getErrors());
+        assertEquals(1, statistics.getFlakes());
+        assertEquals(1, statistics.getSkipped());
+    }
+
+    @Test
+    public void nestedBeforeAllFailingOnEveryRunIsAnErrorEvenIfATestWithNoClassPassed() {
+        DefaultReporterFactory factory =
+                newRerunReporterFactory("tmp-nested-beforeall-no-class", new DummyTestReporter());
+        TestSetRunListener listener = (TestSetRunListener) factory.createTestReportListener();
+
+        // like a dynamic test with a classpath: source, which has no class name
+        runTestSet(listener, NORMAL_RUN, passed(NORMAL_RUN, 1L, null, "dynamic"), nestedSetUpFailed(NORMAL_RUN));
+        runTestSet(listener, RERUN_TEST_AFTER_FAILURE, nestedSetUpFailed(RERUN_TEST_AFTER_FAILURE));
+
+        RunStatistics statistics = factory.getGlobalRunStatistics();
+        assertEquals(1, statistics.getErrors());
+        assertEquals(0, statistics.getFlakes());
+    }
+
+    @Test
+    public void beforeAllIsAFlakeWhenATestWithADotInItsNamePassesOnRerun() {
+        DefaultReporterFactory factory = newRerunReporterFactory("tmp-beforeall-dotted-name", new DummyTestReporter());
+        TestSetRunListener listener = (TestSetRunListener) factory.createTestReportListener();
+
+        runTestSet(listener, NORMAL_RUN, setUpFailed(NORMAL_RUN, OUTER_CLASS));
+        // like a JUnit 4 Parameterized test named "{index}: f({0})"
+        runTestSet(
+                listener,
+                RERUN_TEST_AFTER_FAILURE,
+                passed(RERUN_TEST_AFTER_FAILURE, 3L, OUTER_CLASS, "test[0: f(1.5)]"));
+
+        RunStatistics statistics = factory.getGlobalRunStatistics();
+        assertEquals(0, statistics.getErrors());
+        assertEquals(1, statistics.getFlakes());
+    }
+
+    private static DefaultReporterFactory newRerunReporterFactory(String dir, DummyTestReporter reporter) {
+        return newRerunReporterFactory(dir, reporter, 1);
+    }
+
+    private static DefaultReporterFactory newRerunReporterFactory(String dir, DummyTestReporter reporter, int reruns) {
+        File reportsDirectory = new File(new File(System.getProperty("user.dir"), "target"), dir);
+        StartupReportConfiguration reportConfig = new StartupReportConfiguration(
+                true,
+                true,
+                "PLAIN",
+                false,
+                reportsDirectory,
+                false,
+                null,
+                new File(reportsDirectory, "TESTHASH"),
+                false,
+                reruns,
+                "surefire-test-report.xsd",
+                null,
+                false,
+                true,
+                true,
+                false,
+                new SurefireStatelessReporter(),
+                new SurefireConsoleOutputReporter(),
+                new SurefireStatelessTestsetInfoReporter(),
+                new ReporterFactoryOptions());
+        return new DefaultReporterFactory(reportConfig, reporter);
+    }
+
+    // Report entries as the JUnit Platform provider sends them: a nested class is reported under its outer class
+    private static void runTestSet(TestSetRunListener listener, RunMode runMode, SimpleReportEntry... entries) {
+        SimpleReportEntry testSet = new SimpleReportEntry(runMode, 0L, OUTER_CLASS, null, null, null, systemProps());
+        listener.testSetStarting(testSet);
+        for (SimpleReportEntry entry : entries) {
+            if (entry.getStackTraceWriter() == null) {
+                listener.testSucceeded(entry);
+            } else {
+                listener.testError(entry);
+            }
+        }
+        listener.testSetCompleted(testSet);
+    }
+
+    private static SimpleReportEntry passed(RunMode runMode, long id, String qualifiedClass, String method) {
+        return new SimpleReportEntry(
+                runMode, id, OUTER_CLASS, null, qualifiedClass, method, null, null, 1, null, emptyMap());
+    }
+
+    private static SimpleReportEntry nestedSetUpFailed(RunMode runMode) {
+        return setUpFailed(runMode, NESTED_CLASS);
+    }
+
+    private static SimpleReportEntry setUpFailed(RunMode runMode, String qualifiedClass) {
+        return failed(runMode, 2L, qualifiedClass, "initializationError", "setUp failed");
+    }
+
+    private static SimpleReportEntry failed(
+            RunMode runMode, long id, String qualifiedClass, String method, String message) {
+        StackTraceWriter trace = new DeserializedStacktraceWriter(message, message, message);
+        return new SimpleReportEntry(
+                runMode, id, OUTER_CLASS, null, qualifiedClass, method, null, trace, 1, null, emptyMap());
+    }
+
+    @Test
+    public void testCloseOnlyWarnsWhenStatisticsFileCannotBeWritten(@TempDir File tempDir) throws Exception {
+        // the parent of the statistics file is a regular file, so writing it fails on every OS
+        File notADirectory = new File(tempDir, "not-a-directory");
+        assertTrue(notADirectory.createNewFile());
+        StartupReportConfiguration reportConfig = new StartupReportConfiguration(
+                true,
+                true,
+                "PLAIN",
+                false,
+                new File(tempDir, "reports"),
+                false,
+                null,
+                new File(notADirectory, ".surefire-stats"),
+                true,
+                0,
+                null,
+                null,
+                false,
+                true,
+                true,
+                false,
+                new SurefireStatelessReporter(),
+                new SurefireConsoleOutputReporter(),
+                new SurefireStatelessTestsetInfoReporter(),
+                new ReporterFactoryOptions());
+        reportConfig.getStatisticsReporter().testSetCompleted();
+        ConsoleLogger logger = mock(ConsoleLogger.class);
+        DefaultReporterFactory factory = new DefaultReporterFactory(reportConfig, logger);
+
+        assertNotNull(factory.close());
+
+        verify(logger).warning(startsWith("Could not write the run order statistics file"));
     }
 
     static final class DummyTestReporter implements ConsoleLogger {

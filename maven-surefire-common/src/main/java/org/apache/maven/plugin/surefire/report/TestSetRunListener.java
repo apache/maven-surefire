@@ -19,8 +19,12 @@
 package org.apache.maven.plugin.surefire.report;
 
 import java.io.IOException;
+import java.util.Collection;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
@@ -82,6 +86,25 @@ public class TestSetRunListener implements TestReportListener<TestOutputReportEn
     private Utf8RecodingDeferredFileOutputStream testStdOut = initDeferred("stdout");
 
     private Utf8RecodingDeferredFileOutputStream testStdErr = initDeferred("stderr");
+
+    /**
+     * Output of the tests running now, by test run id, in the order they started. Test classes can run in parallel
+     * in one fork, so each test gets its own buffers. Guarded by {@link #lock}.
+     */
+    private final Map<Long, TestOutput> runningTestsOutput = new LinkedHashMap<>();
+
+    /**
+     * What each test class running now printed outside its tests, like in {@code @BeforeAll}, in the order the classes
+     * started. Its next test takes it. Output printed while no class runs goes to {@link #testStdOut} and
+     * {@link #testStdErr}. Guarded by {@link #lock}.
+     */
+    private final Map<String, TestOutput> classOutput = new LinkedHashMap<>();
+
+    /**
+     * The test class of each run id, the class's own id and the ids of its tests, until the class completes.
+     * Guarded by {@link #lock}.
+     */
+    private final Map<Long, String> classOfRunId = new HashMap<>();
 
     @SuppressWarnings("checkstyle:parameternumber")
     public TestSetRunListener(
@@ -174,13 +197,64 @@ public class TestSetRunListener implements TestReportListener<TestOutputReportEn
     public void writeTestOutput(TestOutputReportEntry reportEntry) {
         try {
             synchronized (lock) {
-                Utf8RecodingDeferredFileOutputStream stream = reportEntry.isStdOut() ? testStdOut : testStdErr;
+                TestOutput testOutput = outputOf(reportEntry.getTestRunId());
+                Utf8RecodingDeferredFileOutputStream stream;
+                if (testOutput == null) {
+                    stream = reportEntry.isStdOut() ? testStdOut : testStdErr;
+                } else {
+                    stream = reportEntry.isStdOut() ? testOutput.stdOut : testOutput.stdErr;
+                }
                 stream.write(reportEntry.getLog(), reportEntry.isNewLine(), reportEntry.getStack());
                 testOutputReceiver.writeTestOutput(reportEntry);
             }
         } catch (IOException e) {
             throw new RuntimeException(e);
         }
+    }
+
+    private TestOutput outputOf(Long testRunId) {
+        if (testRunId != null) {
+            TestOutput testOutput = runningTestsOutput.get(testRunId);
+            if (testOutput != null) {
+                return testOutput;
+            }
+            // printed outside a test, in @BeforeAll or between two tests, the thread still has the id of the last one
+            testOutput = classOutput.get(classOfRunId.get(testRunId));
+            if (testOutput != null) {
+                return testOutput;
+            }
+        }
+        // A thread the provider doesn't know, like a logger. The test or else the class that started last gets it,
+        // so it isn't lost.
+        TestOutput lastStarted = last(runningTestsOutput.values());
+        return lastStarted == null ? last(classOutput.values()) : lastStarted;
+    }
+
+    private static TestOutput last(Collection<TestOutput> outputs) {
+        TestOutput last = null;
+        for (TestOutput output : outputs) {
+            last = output;
+        }
+        return last;
+    }
+
+    /**
+     * The test class running now that the test or class of {@code report} belongs to, or {@code null}.
+     */
+    private String classOf(ReportEntry report) {
+        String className = report.getSourceName();
+        if (classOutput.containsKey(className)) {
+            return className;
+        }
+        return classOutput.size() == 1 ? classOutput.keySet().iterator().next() : null;
+    }
+
+    /**
+     * Hands over what the class printed outside its tests, or the shared buffers when the class isn't known.
+     * Called with {@link #lock} held.
+     */
+    private TestOutput takeClassOutput(String className) {
+        return className == null ? takeSharedOutput() : classOutput.put(className, newOutput());
     }
 
     private TestSetStats getTestSetStats(ReportEntry report) {
@@ -193,27 +267,31 @@ public class TestSetRunListener implements TestReportListener<TestOutputReportEn
 
     @Override
     public void testSetStarting(TestSetReportEntry report) {
+        synchronized (lock) {
+            String className = report.getSourceName();
+            if (!classOutput.containsKey(className)) {
+                // run alone, the class also gets what was printed before it started
+                classOutput.put(className, classOutput.isEmpty() ? takeSharedOutput() : newOutput());
+            }
+            if (report.getTestRunId() != null) {
+                classOfRunId.put(report.getTestRunId(), className);
+            }
+        }
         getTestSetStats(report).testSetStart();
         consoleReporter.testSetStarting(report);
         testOutputReceiver.testSetStarting(report);
     }
 
-    private void clearCapture() {
-        if (testStdOut != null) {
-            testStdOut.commit();
-        }
-
-        if (testStdErr != null) {
-            testStdErr.commit();
-        }
-
-        testStdOut = initDeferred("stdout");
-        testStdErr = initDeferred("stderr");
-    }
-
     @Override
     public void testSetCompleted(TestSetReportEntry report) {
-        final WrappedReportEntry wrap = wrapTestSet(report);
+        TestOutput output;
+        synchronized (lock) {
+            // taken under the lock, so a test starting now in another class can't get these buffers
+            String className = classOf(report);
+            output = className == null ? takeSharedOutput() : classOutput.remove(className);
+            classOfRunId.values().removeIf(c -> c.equals(className));
+        }
+        final WrappedReportEntry wrap = wrapTestSet(report, output);
         TestSetStats testSetStats = getTestSetStats(report);
         final List<String> testResults = briefOrPlainFormat ? testSetStats.getTestResults() : Collections.emptyList();
         fileReporter.testSetCompleted(wrap, testSetStats, testResults);
@@ -228,7 +306,6 @@ public class TestSetRunListener implements TestReportListener<TestOutputReportEn
 
         addTestMethodStats(report);
         testSetStats.reset();
-        clearCapture();
     }
 
     // ----------------------------------------------------------------------
@@ -238,6 +315,17 @@ public class TestSetRunListener implements TestReportListener<TestOutputReportEn
     @Override
     public void testStarting(ReportEntry report) {
         getTestSetStats(report).testStart();
+        Long testRunId = report.getTestRunId();
+        if (testRunId != null) {
+            synchronized (lock) {
+                String className = classOf(report);
+                if (className != null) {
+                    classOfRunId.put(testRunId, className);
+                }
+                // the test also gets what its class printed since the previous test, like the output of @BeforeAll
+                runningTestsOutput.computeIfAbsent(testRunId, id -> takeClassOutput(className));
+            }
+        }
     }
 
     @Override
@@ -245,7 +333,7 @@ public class TestSetRunListener implements TestReportListener<TestOutputReportEn
         WrappedReportEntry wrapped = wrap(reportEntry, SUCCESS);
         getTestSetStats(reportEntry).testSucceeded(wrapped);
         statisticsReporter.testSucceeded(reportEntry);
-        clearCapture();
+        commit(wrapped);
     }
 
     @Override
@@ -253,7 +341,7 @@ public class TestSetRunListener implements TestReportListener<TestOutputReportEn
         WrappedReportEntry wrapped = wrap(reportEntry, ERROR);
         getTestSetStats(reportEntry).testError(wrapped);
         statisticsReporter.testError(reportEntry);
-        clearCapture();
+        commit(wrapped);
     }
 
     @Override
@@ -261,7 +349,7 @@ public class TestSetRunListener implements TestReportListener<TestOutputReportEn
         WrappedReportEntry wrapped = wrap(reportEntry, FAILURE);
         getTestSetStats(reportEntry).testFailure(wrapped);
         statisticsReporter.testFailed(reportEntry);
-        clearCapture();
+        commit(wrapped);
     }
 
     // ----------------------------------------------------------------------
@@ -273,12 +361,12 @@ public class TestSetRunListener implements TestReportListener<TestOutputReportEn
         WrappedReportEntry wrapped = wrap(reportEntry, SKIPPED);
         getTestSetStats(reportEntry).testSkipped(wrapped);
         statisticsReporter.testSkipped(reportEntry);
-        clearCapture();
+        commit(wrapped);
     }
 
     @Override
     public void testExecutionSkippedByUser() {
-        clearCapture();
+        // nothing to reset, each test has its own buffers
     }
 
     @Override
@@ -298,18 +386,59 @@ public class TestSetRunListener implements TestReportListener<TestOutputReportEn
             startTimestamp = testSetStats.getTestStartAt();
         }
 
-        return new WrappedReportEntry(other, reportEntryType, startTimestamp, estimatedElapsed, testStdOut, testStdErr);
+        TestOutput testOutput = takeOutput(other);
+        return new WrappedReportEntry(
+                other, reportEntryType, startTimestamp, estimatedElapsed, testOutput.stdOut, testOutput.stdErr);
     }
 
-    private WrappedReportEntry wrapTestSet(TestSetReportEntry other) {
+    /**
+     * Takes the buffers of a finished test. A test that never started, like a skipped one, gets what its class
+     * printed until now.
+     */
+    private TestOutput takeOutput(ReportEntry report) {
+        synchronized (lock) {
+            Long testRunId = report.getTestRunId();
+            TestOutput testOutput = testRunId == null ? null : runningTestsOutput.remove(testRunId);
+            if (testOutput != null) {
+                return testOutput;
+            }
+            String className = classOf(report);
+            if (testRunId != null && className != null) {
+                // the thread keeps this id, so what it prints next, like in @AfterAll, stays with the class
+                classOfRunId.put(testRunId, className);
+            }
+            return takeClassOutput(className);
+        }
+    }
+
+    /**
+     * Hands over the shared buffers and starts new ones. Called with {@link #lock} held.
+     */
+    private TestOutput takeSharedOutput() {
+        TestOutput testOutput = new TestOutput(testStdOut, testStdErr);
+        testStdOut = initDeferred("stdout");
+        testStdErr = initDeferred("stderr");
+        return testOutput;
+    }
+
+    private static TestOutput newOutput() {
+        return new TestOutput(initDeferred("stdout"), initDeferred("stderr"));
+    }
+
+    private static void commit(WrappedReportEntry wrapped) {
+        wrapped.getStdout().commit();
+        wrapped.getStdErr().commit();
+    }
+
+    private WrappedReportEntry wrapTestSet(TestSetReportEntry other, TestOutput output) {
         TestSetStats testSetStats = getTestSetStats(other);
         return new WrappedReportEntry(
                 other,
                 null,
                 testSetStats.getTestSetStartAt(),
                 other.getElapsed() != null ? other.getElapsed() : testSetStats.getElapsedSinceTestSetStart(),
-                testStdOut,
-                testStdErr,
+                output.stdOut,
+                output.stdErr,
                 other.getSystemProperties());
     }
 
@@ -323,7 +452,9 @@ public class TestSetRunListener implements TestReportListener<TestOutputReportEn
                     reportEntry.getClassMethodName(),
                     reportEntry.getTestRunId(),
                     reportEntry.getReportEntryType(),
-                    reportEntry.getStackTraceWriter());
+                    reportEntry.getStackTraceWriter(),
+                    reportEntry.getSourceName(),
+                    reportEntry.getOriginalSourceQualifiedName());
             testMethodStats.add(methodStats);
         }
     }
@@ -343,5 +474,16 @@ public class TestSetRunListener implements TestReportListener<TestOutputReportEn
 
     private static Utf8RecodingDeferredFileOutputStream initDeferred(String channel) {
         return new Utf8RecodingDeferredFileOutputStream(channel);
+    }
+
+    private static final class TestOutput {
+        private final Utf8RecodingDeferredFileOutputStream stdOut;
+
+        private final Utf8RecodingDeferredFileOutputStream stdErr;
+
+        TestOutput(Utf8RecodingDeferredFileOutputStream stdOut, Utf8RecodingDeferredFileOutputStream stdErr) {
+            this.stdOut = stdOut;
+            this.stdErr = stdErr;
+        }
     }
 }

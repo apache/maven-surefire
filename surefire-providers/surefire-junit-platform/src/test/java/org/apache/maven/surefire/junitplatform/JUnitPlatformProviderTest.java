@@ -53,8 +53,10 @@ import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.api.parallel.ResourceLock;
 import org.junit.jupiter.api.parallel.Resources;
+import org.junit.jupiter.engine.JupiterTestEngine;
 import org.junit.platform.engine.TestDescriptor;
 import org.junit.platform.engine.TestExecutionResult;
 import org.junit.platform.engine.UniqueId;
@@ -117,6 +119,8 @@ import static org.mockito.Mockito.withSettings;
  *
  * @since 2.22.0
  */
+// some tests set JVM-wide system properties that other test classes would see
+@Isolated
 public class JUnitPlatformProviderTest {
     @Test
     public void shouldPassSurefireRandomSeedToJupiter() {
@@ -417,6 +421,46 @@ public class JUnitPlatformProviderTest {
         assertEquals(
                 TestClass1.TESTS_FOUND + TestClass2.TESTS_FOUND,
                 executionListener.summaries.get(0).getTestsFoundCount());
+    }
+
+    @Test
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
+    public void junit4OnlyProjectRunningClassesInParallelFromSystemPropertiesKeepsOneLaunch() throws Exception {
+        ProviderParameters parameters = providerParametersMock();
+        when(parameters.getProviderProperties()).thenReturn(singletonMap(JUNIT4_ONLY_DETECTED, "true"));
+
+        assertThat(launchesWithVintageParallelClassesSystemProperties(parameters))
+                .hasSize(1);
+    }
+
+    @Test
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
+    public void junit4OnlyProjectKeepsParallelDisabledInPomOverSystemProperties() throws Exception {
+        Map<String, String> properties = new HashMap<>();
+        properties.put(JUNIT4_ONLY_DETECTED, "true");
+        properties.put(CONFIGURATION_PARAMETERS, "junit.vintage.execution.parallel.enabled=false");
+        ProviderParameters parameters = providerParametersMock();
+        when(parameters.getProviderProperties()).thenReturn(properties);
+
+        assertThat(launchesWithVintageParallelClassesSystemProperties(parameters))
+                .hasSize(2);
+    }
+
+    // system properties are read the same way as junit-platform.properties
+    private List<TestExecutionSummary> launchesWithVintageParallelClassesSystemProperties(ProviderParameters parameters)
+            throws Exception {
+        TestPlanSummaryListener executionListener = new TestPlanSummaryListener();
+        JUnitPlatformProvider provider =
+                new JUnitPlatformProvider(parameters, createLauncherSessionWithListeners(executionListener));
+        System.setProperty("junit.vintage.execution.parallel.enabled", "true");
+        System.setProperty("junit.vintage.execution.parallel.classes", "true");
+        try {
+            invokeProvider(provider, newTestsToRun(TestClass1.class, TestClass2.class));
+        } finally {
+            System.clearProperty("junit.vintage.execution.parallel.enabled");
+            System.clearProperty("junit.vintage.execution.parallel.classes");
+        }
+        return executionListener.summaries;
     }
 
     @Test
@@ -1670,7 +1714,7 @@ public class JUnitPlatformProviderTest {
     private static LauncherSessionFactory spyingLauncherSessionFactory(
             List<LauncherSession> createdSessions, TestExecutionListener... listeners) {
         LauncherConfig launcherConfig =
-                LauncherConfig.builder().addTestExecutionListeners(listeners).build();
+                jupiterOnly().addTestExecutionListeners(listeners).build();
         return cancellationToken -> {
             LauncherSession session = spy(LauncherFactory.openSession(launcherConfig));
             createdSessions.add(session);
@@ -1683,10 +1727,15 @@ public class JUnitPlatformProviderTest {
     }
 
     private static LauncherSessionFactory launcherSessionConfig(UnaryOperator<LauncherConfig.Builder> configurer) {
-        LauncherConfig launcherConfig =
-                configurer.apply(LauncherConfig.builder()).build();
+        LauncherConfig launcherConfig = configurer.apply(jupiterOnly()).build();
         return cancellationToken ->
                 createLauncherSessionAdapter(LauncherFactory.openSession(launcherConfig), cancellationToken);
+    }
+
+    // The Surefire running this build adds the vintage engine because junit:junit is a test dependency.
+    // Only register Jupiter so that extra engine doesn't change the counts.
+    private static LauncherConfig.Builder jupiterOnly() {
+        return LauncherConfig.builder().enableTestEngineAutoRegistration(false).addTestEngines(new JupiterTestEngine());
     }
 
     private static LauncherSessionAdapter createLauncherSessionAdapter(

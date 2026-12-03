@@ -22,6 +22,7 @@ import java.io.File;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -165,6 +166,13 @@ public class DefaultReporterFactory implements ReporterFactory, ReportsMerger {
         for (TestSetRunListener listener : listeners) {
             listener.close();
         }
+        try {
+            createStatisticsReporter().runCompleted();
+        } catch (RuntimeException e) {
+            // the file only helps runOrder=balanced/failedfirst, not worth failing the build or skipping the cleanup
+            consoleLogger.warning("Could not write the run order statistics file "
+                    + reportConfiguration.getStatisticsFile() + ": " + e.getMessage());
+        }
         return globalStats.getRunResult();
     }
 
@@ -285,27 +293,36 @@ public class DefaultReporterFactory implements ReporterFactory, ReportsMerger {
                             || testClassMethodName.endsWith(".initializationError"))
                     && (testClassMethodName == null || !testClassMethodName.contains("$"))) {
 
-                // Check if this is actually a failure/error (not skipped or success)
-                boolean isActualFailure = testMethodStats.stream()
-                        .anyMatch(stat -> stat.getResultType() == ReportEntryType.ERROR
-                                || stat.getResultType() == ReportEntryType.FAILURE);
-
-                if (isActualFailure) {
-                    // Extract class name from the test class method name
-                    String className = extractClassNameFromMethodName(testClassMethodName);
-                    if (className != null) {
-                        if (beforeAllFailures.containsKey(className)) {
-                            List<TestMethodStats> previousMethodStats = beforeAllFailures.get(className);
-                            previousMethodStats.addAll(testMethodStats);
-                            beforeAllFailures.put(className, previousMethodStats);
-                        } else {
-                            beforeAllFailures.put(className, new ArrayList<>(testMethodStats));
-                        }
+                // Extract class name from the test class method name
+                String className = extractClassNameFromMethodName(testClassMethodName);
+                // A nested class is reported under its outer class, so group by the class that really failed
+                Map<String, List<TestMethodStats>> statsPerClass = new LinkedHashMap<>();
+                for (TestMethodStats methodStats : testMethodStats) {
+                    String failedClass = methodStats.getSourceQualifiedName();
+                    statsPerClass
+                            .computeIfAbsent(failedClass == null ? className : failedClass, k -> new ArrayList<>())
+                            .add(methodStats);
+                }
+                List<TestMethodStats> notFailed = new ArrayList<>();
+                for (Map.Entry<String, List<TestMethodStats>> classStats : statsPerClass.entrySet()) {
+                    // Check if this is actually a failure/error (not skipped or success)
+                    boolean isActualFailure = classStats.getValue().stream()
+                            .anyMatch(stat -> stat.getResultType() == ReportEntryType.ERROR
+                                    || stat.getResultType() == ReportEntryType.FAILURE);
+                    if (!isActualFailure) {
+                        notFailed.addAll(classStats.getValue());
+                    } else if (className != null) {
+                        beforeAllFailures
+                                .computeIfAbsent(classStats.getKey(), k -> new ArrayList<>())
+                                .addAll(classStats.getValue());
                     }
-                    // Skip normal processing of @BeforeAll failures because it needs special care
+                }
+                // Skip normal processing of @BeforeAll failures because it needs special care.
+                // A class that was only skipped or passed, like by an assumption, falls through to normal processing.
+                if (notFailed.isEmpty()) {
                     continue;
                 }
-                // If it's skipped or success with null method name, fall through to normal processing
+                testMethodStats = notFailed;
             }
 
             completedCount++;
@@ -344,24 +361,30 @@ public class DefaultReporterFactory implements ReporterFactory, ReportsMerger {
             }
         }
 
-        // Loop over all success tests and find those that are passed flakes for beforeAll failures
-        for (Map.Entry<TestMethodKey, List<TestMethodStats>> entry : successTests.entrySet()) {
-            List<TestMethodStats> testMethodStats = entry.getValue();
-            String testClassMethodName = entry.getKey().getTestClassMethodName();
+        // Loop over all passing tests and find those that are passed flakes for beforeAll failures.
+        // A flaky test passed too, but only its passing runs go into the beforeAll history.
+        Map<TestMethodKey, List<TestMethodStats>> passedTests = new TreeMap<>(successTests);
+        passedTests.putAll(flakyTests);
+        for (Map.Entry<TestMethodKey, List<TestMethodStats>> entry : passedTests.entrySet()) {
+            List<TestMethodStats> testMethodStats = new ArrayList<>(entry.getValue());
+            testMethodStats.removeIf(stats -> stats.getResultType() != ReportEntryType.SUCCESS);
             // If current test belong to class that failed during beforeAll store that info to proper log info
-            String className = extractClassNameFromMethodName(testClassMethodName);
-            if (beforeAllFailures.containsKey(className)) {
-                List<TestMethodStats> previousMethodStats = beforeAllFailures.get(className);
-                previousMethodStats.addAll(testMethodStats);
-                beforeAllFailures.put(className, previousMethodStats);
+            String className = reportClassOf(testMethodStats.get(0));
+            String qualifiedName = testMethodStats.get(0).getSourceQualifiedName();
+            for (Map.Entry<String, List<TestMethodStats>> failure : beforeAllFailures.entrySet()) {
+                // all the failures of one class are reported under the same class name
+                String failedReportClass = reportClassOf(failure.getValue().get(0));
+                if (passedAfterBeforeAllFailure(failure.getKey(), failedReportClass, qualifiedName, className)) {
+                    failure.getValue().addAll(testMethodStats);
+                }
             }
         }
 
         // Process @BeforeAll failures after we know which classes have successful tests
         for (Map.Entry<String, List<TestMethodStats>> entry : beforeAllFailures.entrySet()) {
-            String className = entry.getKey();
+            String failedClass = entry.getKey();
             List<TestMethodStats> testMethodStats = entry.getValue();
-            TestMethodKey classNameKey = new TestMethodKey(className + ".<beforeAll>", null);
+            TestMethodKey classNameKey = new TestMethodKey(failedClass + ".<beforeAll>", null);
 
             if (reportConfiguration.getRerunFailingTestsCount() > 0
                     && testMethodStats.stream()
@@ -434,6 +457,37 @@ public class DefaultReporterFactory implements ReporterFactory, ReportsMerger {
     }
 
     /**
+     * Whether a passing test shows that a class whose {@code @BeforeAll} failed got through it on a rerun.
+     *
+     * @param failedClass qualified name of the class whose {@code @BeforeAll} failed, {@code null} if unknown
+     * @param failedReportClass class name the failure is reported under
+     * @param passedClass qualified name of the class of the passing test, {@code null} if unknown
+     * @param passedReportClass class name the passing test is reported under
+     */
+    static boolean passedAfterBeforeAllFailure(
+            String failedClass, String failedReportClass, String passedClass, String passedReportClass) {
+        if (failedReportClass == null || !failedReportClass.equals(passedReportClass)) {
+            return false;
+        }
+        // A top-level class, or no qualified name: any test reported under the same class counts
+        if (failedClass == null || failedClass.equals(failedReportClass)) {
+            return true;
+        }
+        // A nested class is reported under its outer class. Only its own tests, or the tests of
+        // classes nested in it, show that its @BeforeAll passed. A passing outer test doesn't, nor does
+        // a test with no class, like a dynamic test with a classpath: source.
+        return passedClass != null && (passedClass.equals(failedClass) || passedClass.startsWith(failedClass + '$'));
+    }
+
+    /**
+     * The class a test is reported under. Taken from the provider when known, a test name can hold a dot.
+     */
+    private static String reportClassOf(TestMethodStats stats) {
+        String sourceName = stats.getSourceName();
+        return sourceName != null ? sourceName : extractClassNameFromMethodName(stats.getTestClassMethodName());
+    }
+
+    /**
      * Extract class name from test class method name like "com.example.TestClass.methodName"
      */
     private static String extractClassNameFromMethodName(String testClassMethodName) {
@@ -445,27 +499,6 @@ public class DefaultReporterFactory implements ReporterFactory, ReportsMerger {
             return testClassMethodName.substring(0, lastDotIndex);
         }
         return null;
-    }
-
-    /**
-     * Extract class name from stack trace when method name is null (e.g., @BeforeAll failures)
-     */
-    private static String extractClassNameFromStackTrace(TestMethodStats stats) {
-        if (stats.getStackTraceWriter() == null) {
-            return null;
-        }
-        String stackTrace = stats.getStackTraceWriter().smartTrimmedStackTrace();
-        if (stackTrace == null || stackTrace.isEmpty()) {
-            return null;
-        }
-
-        // Strip everything after the first whitespace character
-        int firstWhitespace = stackTrace.indexOf(' ');
-        if (firstWhitespace > 0) {
-            stackTrace = stackTrace.substring(0, firstWhitespace);
-        }
-
-        return extractClassNameFromMethodName(stackTrace);
     }
 
     // Describe the result of a given test

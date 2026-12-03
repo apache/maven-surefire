@@ -19,6 +19,7 @@
 package org.apache.maven.surefire.report;
 
 import java.lang.reflect.Field;
+import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
@@ -33,6 +34,8 @@ import static org.apache.maven.surefire.report.SmartStackTraceParser.stackTraceW
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
 /**
@@ -300,6 +303,60 @@ public class SmartStackTraceParserTest {
             String res = smartStackTraceParser.getString();
             assertEquals("ATestClass » SomeMocked", res);
         }
+    }
+
+    @Test
+    public void testCyclicCause() {
+        RuntimeException first = new RuntimeException("first");
+        RuntimeException second = new RuntimeException("second", first);
+        first.initCause(second);
+        String name = getClass().getName();
+
+        String trace = assertTimeoutPreemptively(
+                Duration.ofSeconds(10), () -> stackTraceWithFocusOnClassAsString(first, name));
+        assertTrue(trace.startsWith("java.lang.RuntimeException: first\n\tat " + name + ".testCyclicCause("), trace);
+        assertEquals(1, trace.split("Caused by: ", -1).length - 1, trace);
+        assertTrue(trace.contains("Caused by: java.lang.RuntimeException: second\n\tat " + name), trace);
+
+        Throwable topmost = assertTimeoutPreemptively(
+                Duration.ofSeconds(10),
+                () -> findTopmostWithClass(first, new ClassNameStackTraceFilter("not.in.the.Trace")));
+        assertSame(first, topmost);
+    }
+
+    @Test
+    public void testCyclicCauseBackToTheHeader() {
+        // only the cause has frames of the test class, and its own cause is the exception we start from
+        IllegalArgumentException focused = new IllegalArgumentException("focused");
+        IllegalStateException outer = new IllegalStateException("outer", focused);
+        outer.setStackTrace(new StackTraceElement[] {new StackTraceElement("other.Place", "run", "Place.java", 1)});
+        focused.initCause(outer);
+        String name = getClass().getName();
+
+        String trace = assertTimeoutPreemptively(
+                Duration.ofSeconds(10), () -> stackTraceWithFocusOnClassAsString(outer, name));
+        assertTrue(trace.startsWith("java.lang.IllegalStateException: outer\n\tat " + name), trace);
+        assertEquals(1, trace.split("IllegalStateException", -1).length - 1, trace);
+    }
+
+    @Test
+    public void testNullStackTraceWithFocusOnClass() {
+        String trace = stackTraceWithFocusOnClassAsString(new SomeMockedException(), ATestClass.class.getName());
+        assertEquals(SomeMockedException.class.getName() + "\n", trace);
+    }
+
+    @Test
+    public void testThrowingMessageWithFocusOnClass() {
+        RuntimeException e = new RuntimeException() {
+            @Override
+            public String getMessage() {
+                throw new IllegalStateException("no message");
+            }
+        };
+        String name = getClass().getName();
+        String trace = stackTraceWithFocusOnClassAsString(e, name);
+        // the message of the error getMessage() threw, as toString() and the XML report get it too
+        assertTrue(trace.startsWith(e.getClass().getName() + ": no message\n\tat " + name), trace);
     }
 
     private ExecutionException getSingleNested() {

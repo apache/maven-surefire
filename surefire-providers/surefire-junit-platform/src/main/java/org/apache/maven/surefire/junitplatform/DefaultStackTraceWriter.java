@@ -27,6 +27,8 @@ import org.apache.maven.surefire.api.report.StackTraceWriter;
 import org.apache.maven.surefire.api.util.internal.StringUtils;
 import org.apache.maven.surefire.report.SmartStackTraceParser;
 
+import static org.apache.maven.surefire.report.SmartStackTraceParser.stackTraceOf;
+
 /**
  * Write the trace out for a POJO test.
  *
@@ -51,6 +53,8 @@ public class DefaultStackTraceWriter implements StackTraceWriter {
             StringWriter w = new StringWriter();
             try (PrintWriter stackTrace = new PrintWriter(w)) {
                 t.printStackTrace(stackTrace);
+            } catch (Throwable e) {
+                return classNameAndFrames(t);
             }
             StringBuffer builder = w.getBuffer();
             if (isMultiLineExceptionMessage(t)) {
@@ -72,7 +76,14 @@ public class DefaultStackTraceWriter implements StackTraceWriter {
 
     @Override
     public String writeTrimmedTraceToString() {
-        return t == null ? "" : SmartStackTraceParser.stackTraceWithFocusOnClassAsString(t, testClass);
+        if (t == null) {
+            return "";
+        }
+        try {
+            return SmartStackTraceParser.stackTraceWithFocusOnClassAsString(t, testClass);
+        } catch (Throwable e) {
+            return classNameAndFrames(t);
+        }
     }
 
     @Override
@@ -80,8 +91,27 @@ public class DefaultStackTraceWriter implements StackTraceWriter {
         return t == null ? null : new SafeThrowable(t);
     }
 
+    /**
+     * Used when the exception of a test throws while we print it, for example from getMessage() or
+     * toString() (SUREFIRE-818). If we let that escape, the test error is never reported.
+     * The first line keeps the usual "class: message" form, the XML report reads the error type from it.
+     * Like toString(), it takes the localized message, which is also the message the XML report gets.
+     */
+    private static String classNameAndFrames(Throwable t) {
+        StringBuilder trace = new StringBuilder(t.getClass().getName());
+        String message = new SafeThrowable(t).getLocalizedMessage();
+        if (message != null) {
+            trace.append(": ").append(message);
+        }
+        trace.append('\n');
+        for (StackTraceElement frame : stackTraceOf(t)) {
+            trace.append("\tat ").append(frame).append('\n');
+        }
+        return trace.toString();
+    }
+
     private static boolean isMultiLineExceptionMessage(Throwable t) {
-        String msg = t.getLocalizedMessage();
+        String msg = new SafeThrowable(t).getLocalizedMessage();
         if (msg != null) {
             int countNewLines = 0;
             for (int i = 0, length = msg.length(); i < length; i++) {

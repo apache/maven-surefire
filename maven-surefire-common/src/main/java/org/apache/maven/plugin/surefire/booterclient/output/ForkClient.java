@@ -410,10 +410,6 @@ public final class ForkClient implements EventHandler<Event> {
         return getTestSetReporter();
     }
 
-    public void close(boolean hadTimeout) {
-        // no op
-    }
-
     public boolean isSaidGoodBye() {
         return saidGoodBye;
     }

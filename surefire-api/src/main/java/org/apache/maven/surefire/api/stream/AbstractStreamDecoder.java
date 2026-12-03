@@ -43,8 +43,6 @@ import static java.nio.charset.CodingErrorAction.REPLACE;
 import static java.nio.charset.StandardCharsets.US_ASCII;
 import static java.util.Arrays.copyOf;
 import static org.apache.maven.surefire.api.booter.Constants.DEFAULT_STREAM_ENCODING;
-import static org.apache.maven.surefire.api.stream.AbstractStreamDecoder.StreamReadStatus.OVERFLOW;
-import static org.apache.maven.surefire.api.stream.AbstractStreamDecoder.StreamReadStatus.UNDERFLOW;
 import static org.apache.maven.surefire.shared.lang3.StringUtils.isBlank;
 
 /**
@@ -415,25 +413,25 @@ public abstract class AbstractStreamDecoder<M, MT extends Enum<MT>, ST extends E
         }
     }
 
-    protected @Nonnull StreamReadStatus read(@Nonnull Memento memento, int recommendedCount) throws IOException {
+    protected void read(@Nonnull Memento memento, int recommendedCount) throws IOException {
         ByteBuffer buffer = memento.getByteBuffer();
         if (buffer.remaining() >= recommendedCount && buffer.limit() != 0) {
-            return OVERFLOW;
-        } else {
-            if (buffer.position() != 0 && recommendedCount > buffer.capacity() - buffer.position()) {
-                (buffer.compact()).flip();
-                memento.getLine().setPositionByteBuffer(0);
-            }
-            int mark = buffer.position();
-            buffer.position(buffer.limit());
-            buffer.limit(min(buffer.position() + recommendedCount, buffer.capacity()));
-            return read(buffer, mark, recommendedCount);
+            // enough bytes are already in the buffer
+            return;
         }
+        if (buffer.position() != 0 && recommendedCount > buffer.capacity() - buffer.position()) {
+            (buffer.compact()).flip();
+            memento.getLine().setPositionByteBuffer(0);
+        }
+        int mark = buffer.position();
+        buffer.position(buffer.limit());
+        buffer.limit(min(buffer.position() + recommendedCount, buffer.capacity()));
+        read(buffer, mark, recommendedCount);
     }
 
-    private StreamReadStatus read(ByteBuffer buffer, int oldPosition, int recommendedCount) throws IOException {
-        StreamReadStatus readStatus = null;
+    private void read(ByteBuffer buffer, int oldPosition, int recommendedCount) throws IOException {
         boolean isEnd = false;
+        boolean readComplete = false;
         try {
             while (!isEnd && buffer.position() - oldPosition < recommendedCount && buffer.position() < buffer.limit()) {
                 isEnd = channel.read(buffer) == -1;
@@ -442,17 +440,14 @@ public abstract class AbstractStreamDecoder<M, MT extends Enum<MT>, ST extends E
             buffer.limit(buffer.position());
             buffer.position(oldPosition);
             int readBytes = buffer.remaining();
-            boolean readComplete = readBytes >= recommendedCount;
+            readComplete = readBytes >= recommendedCount;
             if (!isEnd || readComplete) {
                 debugStream(buffer.array(), buffer.arrayOffset() + buffer.position(), buffer.remaining());
-                readStatus = readComplete ? OVERFLOW : UNDERFLOW;
             }
         }
 
-        if (readStatus == null) {
+        if (isEnd && !readComplete) {
             throw new EOFException();
-        } else {
-            return readStatus;
         }
     }
 
@@ -643,18 +638,5 @@ public abstract class AbstractStreamDecoder<M, MT extends Enum<MT>, ST extends E
         public boolean hasValidPositions() {
             return readFrom != NO_POSITION && readTo != NO_POSITION && readTo - readFrom > 0;
         }
-    }
-
-    /**
-     * Underflow - could not completely read out al bytes in one call.
-     * <br>
-     * Overflow - read all bytes or more
-     * <br>
-     * EOF - end of stream.
-     */
-    public enum StreamReadStatus {
-        UNDERFLOW,
-        OVERFLOW,
-        EOF
     }
 }
