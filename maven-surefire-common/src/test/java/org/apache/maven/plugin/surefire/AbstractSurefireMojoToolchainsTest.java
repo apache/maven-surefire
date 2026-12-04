@@ -98,6 +98,37 @@ public class AbstractSurefireMojoToolchainsTest {
         assertThat(exception.getMessage()).contains("{version=11}");
     }
 
+    @Test
+    public void shouldFailWithSpecificMessageWhenBuildContextToolchainIsNull() {
+        AbstractSurefireMojoTest.Mojo mojo = new AbstractSurefireMojoTest.Mojo();
+        Map<String, String> requirements = singletonMap("version", "11");
+        mojo.setToolchainManager(new MockToolchainManager(null, null));
+        mojo.setJdkToolchain(requirements);
+
+        MojoFailureException exception =
+                assertThrows(MojoFailureException.class, () -> invokeMethod(mojo, "getToolchain"));
+
+        assertThat(exception.getMessage())
+                .contains("no toolchain is available from the Maven build context")
+                .contains("{version=11}");
+    }
+
+    @Test
+    public void shouldFailWithSpecificMessageWhenBuildContextToolchainCannotMatchRequirements() {
+        AbstractSurefireMojoTest.Mojo mojo = new AbstractSurefireMojoTest.Mojo();
+        Toolchain toolchainFromContext = mock(Toolchain.class);
+        Map<String, String> requirements = singletonMap("version", "11");
+        mojo.setToolchainManager(new MockToolchainManager(null, toolchainFromContext));
+        mojo.setJdkToolchain(requirements);
+
+        MojoFailureException exception =
+                assertThrows(MojoFailureException.class, () -> invokeMethod(mojo, "getToolchain"));
+
+        assertThat(exception.getMessage())
+                .contains("does not support requirement matching")
+                .contains("{version=11}");
+    }
+
     /**
      * Ensure that we use the toolchain from build context when
      * no jdkToolchain map is configured in mojo parameters.

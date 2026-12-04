@@ -1124,15 +1124,25 @@ public abstract class AbstractSurefireMojo extends AbstractMojo implements Suref
             if (!tcs.isEmpty()) {
                 tc = tcs.get(0);
             } else {
+                // If no configured toolchain matches the requirements, check whether the
+                // toolchain selected by the maven-toolchains-plugin in the build context matches.
                 Toolchain toolchainFromBuildContext =
                         getToolchainManager().getToolchainFromBuildContext("jdk", getSession());
-                if (toolchainFromBuildContext instanceof ToolchainPrivate
-                        && ((ToolchainPrivate) toolchainFromBuildContext).matchesRequirements(getJdkToolchain())) {
+                if (toolchainFromBuildContext == null) {
+                    throw new MojoFailureException(
+                            "Requested toolchain specification did not match any configured toolchain, and no "
+                                    + "toolchain is available from the Maven build context: " + getJdkToolchain());
+                } else if (!(toolchainFromBuildContext instanceof ToolchainPrivate)) {
+                    throw new MojoFailureException(
+                            "Requested toolchain specification did not match any configured toolchain, and the "
+                                    + "Maven build context toolchain does not support requirement matching: "
+                                    + getJdkToolchain());
+                } else if (((ToolchainPrivate) toolchainFromBuildContext).matchesRequirements(getJdkToolchain())) {
                     tc = toolchainFromBuildContext;
                 } else {
                     throw new MojoFailureException(
-                            "Requested toolchain specification did not match any configured toolchain: "
-                                    + getJdkToolchain());
+                            "Requested toolchain specification did not match any configured toolchain or the "
+                                    + "Maven build context toolchain: " + getJdkToolchain());
                 }
             }
         }
