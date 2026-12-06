@@ -166,6 +166,28 @@ public class AbstractSurefireMojoTest {
     }
 
     @Test
+    public void selectsClasspathArtifactsInEncounterOrder() {
+        MavenProject project = mock(MavenProject.class);
+        Artifact first = mock(Artifact.class);
+        Artifact excluded = mock(Artifact.class);
+        Artifact second = mock(Artifact.class);
+        ArtifactHandler classpathHandler = mock(ArtifactHandler.class);
+        ArtifactHandler excludedHandler = mock(ArtifactHandler.class);
+        when(classpathHandler.isAddedToClasspath()).thenReturn(true);
+        when(first.getArtifactHandler()).thenReturn(classpathHandler);
+        when(excluded.getArtifactHandler()).thenReturn(excludedHandler);
+        when(second.getArtifactHandler()).thenReturn(classpathHandler);
+        Set<Artifact> artifacts = new LinkedHashSet<>(asList(first, excluded, second));
+        when(project.getArtifacts()).thenReturn(artifacts);
+        mojo.setProject(project);
+
+        assertThat(mojo.productionProjectTestArtifacts()).containsExactly(first, second);
+
+        artifacts.clear();
+        assertThat(mojo.productionProjectTestArtifacts()).isEmpty();
+    }
+
+    @Test
     public void shouldAddRunOrderParametersToProviderProperties() throws Exception {
         MavenProject project = mock(MavenProject.class);
         Artifact projectArtifact = mojo.getMojoArtifact();
@@ -2237,6 +2259,10 @@ public class AbstractSurefireMojoTest {
 
         void setProjectTestArtifacts(List<Artifact> projectTestArtifacts) {
             this.projectTestArtifacts = projectTestArtifacts;
+        }
+
+        List<Artifact> productionProjectTestArtifacts() {
+            return super.getProjectTestArtifacts();
         }
 
         @Override
