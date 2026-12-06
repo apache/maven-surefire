@@ -556,6 +556,7 @@ public class AbstractSurefireMojoJava7PlusTest {
                 mojo.newJUnitPlatformProviderInfo(new TestClassPath(singleton(commonsPom), null, null, null));
         assertThat(pomOnly.getJpmsArguments(providerRequirements)).isEmpty();
 
+        when(handler.isAddedToClasspath()).thenReturn(true);
         Artifact commonsWithoutFile = new DefaultArtifact(
                 "org.junit.platform", "junit-platform-commons", createFromVersion("1"), "test", "jar", "", handler);
         ProviderInfo missingFile =
