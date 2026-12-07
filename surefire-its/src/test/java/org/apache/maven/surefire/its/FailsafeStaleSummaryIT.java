@@ -91,6 +91,17 @@ public class FailsafeStaleSummaryIT extends SurefireJUnit4IntegrationTestCase {
                 .assertContainsText("<failures>1</failures>");
     }
 
+    @Test
+    public void deletedSummaryFailsVerification() {
+        unpack("/failsafe-stale-summary")
+                .addGoal("-DfailIt=true")
+                .addGoal("-DdeleteSummary=true")
+                .maven()
+                .withFailure()
+                .executeVerify()
+                .verifyTextInLog("Failsafe summary file written in this build is missing");
+    }
+
     private static void failBarIT(SurefireLauncher launcher) {
         launcher.setLogFileName("log-first.txt")
                 .addGoal("-DfailIt=true")

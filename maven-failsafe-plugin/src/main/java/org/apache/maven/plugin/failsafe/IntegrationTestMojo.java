@@ -635,6 +635,7 @@ public class IntegrationTestMojo extends AbstractSurefireMojo {
             boolean inProgress = getPluginContext().containsKey(inProgressKey);
             if (!summary.isNoTestsRun()) {
                 writeSummary(summary, summaryFile, inProgress);
+                getPluginContext().put(summaryWrittenContextKey(summaryFile), Boolean.TRUE);
             } else if (!inProgress && isFromAnEarlierBuild(summaryFile)) {
                 // nothing ran: drop the previous build's summary, but don't create an empty one (SUREFIRE-2124)
                 Files.deleteIfExists(summaryFile.toPath());
@@ -656,6 +657,10 @@ public class IntegrationTestMojo extends AbstractSurefireMojo {
         return artifactFile != null
                 && artifactFile.isFile()
                 && artifactFile.getName().toLowerCase().endsWith(".jar");
+    }
+
+    static String summaryWrittenContextKey(File summaryFile) {
+        return "failsafe-summary-written:" + toAbsoluteCanonical(summaryFile);
     }
 
     private static File toAbsoluteCanonical(File f) {
