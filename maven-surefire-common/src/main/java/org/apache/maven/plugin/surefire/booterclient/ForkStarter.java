@@ -637,6 +637,7 @@ public class ForkStarter {
         try (CommandlineExecutor exec = new CommandlineExecutor(cli, countdownCloseable)) {
             forkChannel.tryConnectToClient();
             CommandlineStreams streams = exec.execute();
+            forkClient.forkStarted(currentTimeMillis());
             closer.addCloseable(streams);
             forkChannel.setForkedProcess(exec.getProcess());
 

@@ -25,6 +25,7 @@ import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.Collections;
 import java.util.List;
@@ -48,6 +49,7 @@ import org.apache.maven.plugin.surefire.report.DefaultReporterFactory;
 import org.apache.maven.surefire.api.booter.Shutdown;
 import org.apache.maven.surefire.api.report.ReporterConfiguration;
 import org.apache.maven.surefire.api.report.ReporterFactoryOptions;
+import org.apache.maven.surefire.api.suite.RunResult;
 import org.apache.maven.surefire.api.util.TempFileManager;
 import org.apache.maven.surefire.booter.AbstractPathConfiguration;
 import org.apache.maven.surefire.booter.ClassLoaderConfiguration;
@@ -69,6 +71,7 @@ import static java.util.Arrays.asList;
 import static org.apache.commons.io.FileUtils.deleteQuietly;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -380,6 +383,93 @@ public class ForkStarterTest {
 
         // the surefire and system properties files were written, but no fork will read them
         assertThat(forkFiles.list()).isEmpty();
+    }
+
+    @Test
+    public void forkThatHangsBeforeFirstTestSetIsKilledAfterTimeout() throws Exception {
+        ProviderConfiguration providerConfiguration = mock(ProviderConfiguration.class);
+        when(providerConfiguration.getReporterConfiguration()).thenReturn(new ReporterConfiguration(tmp, true));
+        when(providerConfiguration.getShutdown()).thenReturn(Shutdown.EXIT);
+
+        StartupConfiguration startupConfiguration = mock(StartupConfiguration.class);
+        when(startupConfiguration.getClasspathConfiguration()).thenReturn(new ClasspathConfig());
+        when(startupConfiguration.getClassLoaderConfiguration()).thenReturn(new ClassLoaderConfiguration(false, false));
+        when(startupConfiguration.getProviderClassName()).thenReturn(MainClass.class.getName());
+
+        ForkConfiguration forkConfiguration = mock(ForkConfiguration.class);
+        when(forkConfiguration.getWorkingDirectory()).thenReturn(tmp);
+        when(forkConfiguration.getTempDirectory()).thenReturn(tmp);
+        when(forkConfiguration.getPluginPlatform()).thenReturn(new Platform());
+        Commandline cli = new Commandline();
+        cli.setWorkingDirectory(tmp);
+        cli.setExecutable(System.getProperty("java.home") + "/bin/java");
+        cli.createArg().setLine("-jar");
+        cli.createArg().setLine("surefirebooter.jar");
+        cli.createArg().setLine("hang");
+        when(forkConfiguration.createCommandLine(eq(startupConfiguration), eq(1), eq(tmp)))
+                .thenReturn(cli);
+
+        StartupReportConfiguration startupReportConfiguration = new StartupReportConfiguration(
+                true,
+                true,
+                null,
+                false,
+                tmp,
+                true,
+                "",
+                null,
+                false,
+                0,
+                null,
+                null,
+                true,
+                true,
+                true,
+                false,
+                new SurefireStatelessReporter(true, "3"),
+                new SurefireConsoleOutputReporter(),
+                new SurefireStatelessTestsetInfoReporter(),
+                new ReporterFactoryOptions());
+        ConsoleLogger logger = mock(ConsoleLogger.class);
+        // forkedProcessTimeoutInSeconds = 1
+        ForkStarter forkStarter = new ForkStarter(
+                providerConfiguration, startupConfiguration, forkConfiguration, 1, startupReportConfiguration, logger);
+        DefaultReporterFactory reporterFactory = new DefaultReporterFactory(startupReportConfiguration, logger, 1);
+
+        Class<?>[] types = {
+            Object.class,
+            PropertiesWrapper.class,
+            ForkClient.class,
+            SurefireProperties.class,
+            int.class,
+            AbstractCommandReader.class,
+            ForkNodeFactory.class,
+            boolean.class
+        };
+        TestLessInputStream testLessInputStream = new TestLessInputStreamBuilder().build();
+        ForkClient forkClient = new ForkClient(reporterFactory, testLessInputStream, 1);
+        try {
+            // the fork never reports a test set, so only a timeout that starts at its launch ends it
+            RunResult runResult = assertTimeoutPreemptively(
+                    Duration.ofSeconds(30L),
+                    () -> invokeMethod(
+                            forkStarter,
+                            "fork",
+                            types,
+                            null,
+                            new PropertiesWrapper(Collections.<String, String>emptyMap()),
+                            forkClient,
+                            new SurefireProperties(),
+                            1,
+                            testLessInputStream,
+                            new LegacyForkNodeFactory(),
+                            true));
+
+            assertThat(forkClient.hadTimeout()).isTrue();
+            assertThat(runResult.isTimeout()).isTrue();
+        } finally {
+            testLessInputStream.close();
+        }
     }
 
     @Test

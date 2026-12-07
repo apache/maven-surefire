@@ -76,6 +76,12 @@ public final class ForkClient implements EventHandler<Event> {
      */
     private final AtomicLong testSetStartedAt = new AtomicLong(START_TIME_ZERO);
 
+    /**
+     * <em>forkStartedAt</em> is set to non-zero after the forked process has been launched, see {@link #forkStarted}.
+     * The timeout counts from it until the fork reports its first test set.
+     */
+    private volatile long forkStartedAt = START_TIME_ZERO;
+
     private final ForkedProcessEventNotifier notifier = new ForkedProcessEventNotifier();
 
     private final int forkNumber;
@@ -301,6 +307,17 @@ public final class ForkClient implements EventHandler<Event> {
     }
 
     /**
+     * Called once the forked process has been launched. From then on {@link #tryToTimeout} also covers a fork
+     * that hangs before it reports its first test set, for instance in the provider's test discovery.
+     * When the first test set starts, the timeout counts from that moment on, as before.
+     *
+     * @param currentTimeMillis the time the forked process was launched, in milliseconds
+     */
+    public void forkStarted(long currentTimeMillis) {
+        forkStartedAt = currentTimeMillis;
+    }
+
+    /**
      * Called in concurrent Thread.
      * Will shutdown if timeout was reached.
      * <p>
@@ -315,7 +332,11 @@ public final class ForkClient implements EventHandler<Event> {
         if (forkedProcessTimeoutInSeconds > 0) {
             final long forkedProcessTimeoutInMillis = 1000L * forkedProcessTimeoutInSeconds;
             final long startedAt = testSetStartedAt.get();
-            if (startedAt > START_TIME_ZERO && currentTimeMillis - startedAt >= forkedProcessTimeoutInMillis) {
+            // before the first test set the clock runs from the launch of the fork
+            final long clockStartedAt = startedAt == START_TIME_ZERO ? forkStartedAt : startedAt;
+            if (clockStartedAt > START_TIME_ZERO
+                    && currentTimeMillis - clockStartedAt >= forkedProcessTimeoutInMillis) {
+                // fails if the first test set has started in the meantime, which restarts the clock
                 if (testSetStartedAt.compareAndSet(startedAt, START_TIME_NEGATIVE_TIMEOUT)) {
                     try {
                         executor.execute(this::timeout);
