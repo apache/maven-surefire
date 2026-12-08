@@ -34,20 +34,63 @@ version from the [download page](download.html).
 
 ## What's New
 
-### 3.6.0-M2
+### 3.7.0
+
+New features and enhancements:
+
+- [`runLastFailed`](maven-surefire-plugin/examples/run-last-failed.html) runs only the tests that
+  failed in the previous build. Handy when a big suite has a couple of failures you've just fixed.
+- `excludes` [can now exclude test methods](maven-surefire-plugin/examples/inclusion-exclusion.html),
+  using the same syntax as the `test` parameter.
+- The forked JVM is now started directly with `ProcessBuilder` instead of through a shell
+  (`/bin/sh` or `cmd.exe`). Shell quoting can't mangle the classpath or `argLine` any more.
+
+Bug fixes include:
+
+- Output of tests running in parallel stays apart, and each fork's temp files are deleted when it ends.
+- Rerunning failed `@Nested` tests works when `-Dtest` names the outer class, or when a nested `@BeforeAll` fails.
+- JUnit 4 `RunListener`s get called for every test, including failures.
+- Failsafe no longer mixes the previous build's summary into the current one.
+
+Heads up if you write Surefire extensions: `CommandlineExecutor` in `surefire-extensions-api` now
+takes Surefire's own `Commandline` class, and the deprecated `ProviderParameters.getDirectoryScanner()`
+has been removed.
+
+See the [3.7.0 release notes](https://github.com/apache/maven-surefire/releases/tag/surefire-3.7.0)
+for the full list.
+
+### 3.6.1
+
+A bug fix release for the new JUnit Platform provider:
+
+- Fixed out of memory errors with big JUnit 4 suites, and `IllegalAccessError` in the forked JVM on
+  Java 8 and 11 and when the main module requires JUnit.
+- `groups` and `excludedGroups` work again when TestNG or JUnit 4 is on the classpath.
+- `runOrder` no longer replaces JUnit orderers you configured elsewhere.
+- The forked JVM no longer hangs forever when the exit timeout fires.
+- `systemPropertyVariables` are applied before the fork sets up networking.
+- You can turn off `StackWalker` stack capture with `-Dsurefire.stackTrace.disableStackWalker=true`
+  in `argLine` (see [logging](maven-surefire-plugin/examples/logging.html)).
+
+See the [3.6.1 release notes](https://github.com/apache/maven-surefire/releases/tag/surefire-3.6.1)
+for the full list.
+
+### 3.6.0
 
 New features and enhancements:
 
 - A new [extension point](https://github.com/apache/maven-surefire/pull/3372) runs diagnosis tools
   (such as a thread dump collector) automatically when a forked JVM times out.
-- [Random test order is now reproducible](https://issues.apache.org/jira/browse/SUREFIRE-859) — a given
+- [Random test order is now reproducible](https://issues.apache.org/jira/browse/SUREFIRE-859): a given
   seed produces the same class and method ordering across machines.
 - [`-DskipTests` no longer skips Failsafe](https://issues.apache.org/jira/browse/SUREFIRE-823), so unit and
   integration tests can be controlled independently.
-- For better performance, Stack traces now use the [`StackWalker` API](https://github.com/apache/maven-surefire/pull/3374) on Java 9+.
+- You can [configure JUnit Platform `TestExecutionListener`s](https://issues.apache.org/jira/browse/SUREFIRE-1639).
+- Stack traces now use the [`StackWalker` API](https://github.com/apache/maven-surefire/pull/3374) on Java 9+, which is faster.
+- Rerun tests keep their JUnit Platform identity, so reruns of the same test are reported correctly.
 
-Bug fixes: see the [3.6.0-M2 milestone](https://github.com/apache/maven-surefire/milestone/81)
-for the full list of resolved issues.
+See the [3.6.0 release notes](https://github.com/apache/maven-surefire/releases/tag/surefire-3.6.0)
+for the full list.
 
 ### 3.6.0-M1
 
