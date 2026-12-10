@@ -3431,7 +3431,7 @@ public abstract class AbstractSurefireMojo extends AbstractMojo implements Suref
         @Nonnull
         @Override
         public List<String[]> getJpmsArguments(@Nonnull ProviderRequirements forkRequirements) {
-            return hasCommonsTestDependency()
+            return hasCommonsTestDependency() || hasCommonsAdditionalClasspathModule(forkRequirements)
                     ? ModulePathJpmsArguments.junitPlatformArguments(forkRequirements)
                     : emptyList();
         }
@@ -3439,6 +3439,24 @@ public abstract class AbstractSurefireMojo extends AbstractMojo implements Suref
         private boolean hasCommonsTestDependency() {
             Artifact commons = testClasspath.getTestDependencies().get("org.junit.platform:junit-platform-commons");
             return commons != null && commons.getArtifactHandler().isAddedToClasspath() && commons.getFile() != null;
+        }
+
+        private boolean hasCommonsAdditionalClasspathModule(ProviderRequirements forkRequirements) {
+            if (!forkRequirements.isModularPath() || !forkRequirements.hasTestModuleDescriptor()) {
+                return false;
+            }
+            Iterable<String> additionalElements = testClasspath.getAdditionalClasspathElements();
+            if (additionalElements == null) {
+                return false;
+            }
+            List<String> pathElements = new ArrayList<>();
+            for (String element : additionalElements) {
+                if (element != null) {
+                    addAll(pathElements, split(element, ","));
+                }
+            }
+            return ModulePathJpmsArguments.containsNamedModule(
+                    getLocationManager(), pathElements, forkRequirements.getJavaHome(), "org.junit.platform.commons");
         }
 
         @Override

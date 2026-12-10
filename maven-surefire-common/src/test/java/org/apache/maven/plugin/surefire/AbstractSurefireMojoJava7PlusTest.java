@@ -591,7 +591,7 @@ public class AbstractSurefireMojoJava7PlusTest {
     }
 
     @Test
-    public void shouldNotOpenCommonsFromAdditionalClasspathElement() throws Exception {
+    public void shouldOpenCommonsFromAdditionalClasspathElement() throws Exception {
         String commonsJar = new File(Class.forName("org.junit.platform.commons.JUnitException")
                         .getProtectionDomain()
                         .getCodeSource()
@@ -609,7 +609,7 @@ public class AbstractSurefireMojoJava7PlusTest {
         ProviderInfo provider = mojo.newJUnitPlatformProviderInfo(testClasspath);
         assertThat(provider.getJpmsArguments(
                         new ProviderRequirements(true, false, true, System.getProperty("java.home"))))
-                .isEmpty();
+                .hasSize(2);
     }
 
     @Test
