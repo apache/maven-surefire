@@ -260,6 +260,10 @@ The ${thisPlugin} Plugin uses the exact same format as the ${thatPlugin} Plugin,
 Running integration tests multiple times
 ----------------------------------------
 
+Do not delete summary files between `integration-test` and `verify`. Verification fails if a configured
+summary file was written by `integration-test` in the current project and build but is now missing.
+A missing summary remains allowed when no tests ran, unless `failIfNoTests` is enabled.
+
 If you need to run your integration tests multiple times, just use multiple executions of the `integration-test` goal. You will need to specify a different summary file for each execution, and then configure the `verify` goal with the multiple summary files in order to fail the build when any one execution has failures, e.g.
 
 ```xml
