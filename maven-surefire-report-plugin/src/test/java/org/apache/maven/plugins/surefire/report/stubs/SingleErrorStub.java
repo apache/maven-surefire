@@ -18,8 +18,8 @@
  */
 package org.apache.maven.plugins.surefire.report.stubs;
 
-import java.io.FileInputStream;
 import java.io.InputStream;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -34,7 +34,7 @@ public class SingleErrorStub extends SurefireReportMavenProjectStub {
         MavenXpp3Reader pomReader = new MavenXpp3Reader();
         Model model = null;
 
-        try (InputStream is = new FileInputStream(getFile())) {
+        try (InputStream is = Files.newInputStream(getFile().toPath())) {
             model = pomReader.read(is);
             setModel(model);
         } catch (Exception e) {

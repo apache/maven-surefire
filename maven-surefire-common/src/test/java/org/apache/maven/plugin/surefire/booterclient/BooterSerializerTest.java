@@ -19,8 +19,8 @@
 package org.apache.maven.plugin.surefire.booterclient;
 
 import java.io.File;
-import java.io.FileInputStream;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.util.Collections;
 import java.util.HashMap;
 
@@ -111,7 +111,7 @@ class BooterSerializerTest {
                 1,
                 "pipe://1",
                 discoverTestsOutputFile);
-        return new BooterDeserializer(new FileInputStream(propsTest));
+        return new BooterDeserializer(Files.newInputStream(propsTest.toPath()));
     }
 
     private ProviderConfiguration getProviderConfiguration() {
