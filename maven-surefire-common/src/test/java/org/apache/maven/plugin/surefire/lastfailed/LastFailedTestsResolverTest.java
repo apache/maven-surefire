@@ -497,7 +497,7 @@ class LastFailedTestsResolverTest {
 
     @Test
     void skipsReportsThatCantBeRead() throws IOException {
-        Files.write(new File(reportsDirectory, "TEST-pkg.BrokenTest.xml").toPath(), "<testsuite".getBytes(UTF_8));
+        Files.write(reportsDirectory.toPath().resolve("TEST-pkg.BrokenTest.xml"), "<testsuite".getBytes(UTF_8));
         report("pkg.FooTest", failed("pkg.FooTest", "b"));
 
         LastFailedTests result = resolve(asList("pkg.FooTest", "pkg.BrokenTest"), NO_FILTER);

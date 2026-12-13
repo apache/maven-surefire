@@ -19,7 +19,7 @@
 package org.apache.maven.plugin.surefire.util;
 
 import java.io.File;
-import java.io.FileOutputStream;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -240,7 +240,7 @@ public class DependenciesScannerTest {
     private File writeTestFile(String fileName, String... entries) throws Exception {
         File output = tempFolder.resolve(fileName).toFile();
 
-        try (ZipOutputStream out = new ZipOutputStream(new FileOutputStream(output))) {
+        try (ZipOutputStream out = new ZipOutputStream(Files.newOutputStream(output.toPath()))) {
             for (String entry : entries) {
                 out.putNextEntry(new ZipEntry(entry));
                 out.closeEntry();

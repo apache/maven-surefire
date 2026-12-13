@@ -210,9 +210,9 @@ public class JarManifestForkConfigurationTest {
 
     @Test
     public void shouldRelativizeOnRealPlatform() {
-        Path parentDir = new File(TMP, "test-parent-1").toPath();
+        Path parentDir = TMP.toPath().resolve("test-parent-1");
 
-        Path testDir = new File(TMP, "@1 test with white spaces").toPath();
+        Path testDir = TMP.toPath().resolve("@1 test with white spaces");
 
         String relativeTestDir = relativize(parentDir, testDir);
 
@@ -221,7 +221,7 @@ public class JarManifestForkConfigurationTest {
 
     @Test
     public void shouldMakeAbsoluteUriOnRealPlatform() throws Exception {
-        Path testDir = new File(TMP, "@2 test with white spaces").toPath();
+        Path testDir = TMP.toPath().resolve("@2 test with white spaces");
 
         URI testDirUri = new URI(toAbsoluteUri(testDir));
 
@@ -232,9 +232,9 @@ public class JarManifestForkConfigurationTest {
 
     @Test
     public void shouldMakeRelativeUriOnRealPlatform() throws Exception {
-        Path parentDir = new File(TMP, "test-parent-2").toPath();
+        Path parentDir = TMP.toPath().resolve("test-parent-2");
 
-        Path testDir = new File(TMP, "@3 test with white spaces").toPath();
+        Path testDir = TMP.toPath().resolve("@3 test with white spaces");
 
         ClasspathElementUri testDirUriPath = toClasspathElementUri(parentDir, testDir, dumpDirectory, true);
 
