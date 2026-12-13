@@ -26,6 +26,7 @@ import java.util.HashMap;
 
 import org.apache.commons.io.FileUtils;
 import org.apache.maven.surefire.api.booter.Shutdown;
+import org.apache.maven.surefire.api.cli.CommandLineOption;
 import org.apache.maven.surefire.api.report.ReporterConfiguration;
 import org.apache.maven.surefire.api.testset.DirectoryScannerParameters;
 import org.apache.maven.surefire.api.testset.RunOrderParameters;
@@ -131,7 +132,7 @@ class BooterSerializerTest {
                 new HashMap<>(),
                 null,
                 false,
-                Collections.<org.apache.maven.surefire.api.cli.CommandLineOption>emptyList(),
+                Collections.<CommandLineOption>emptyList(),
                 0,
                 Shutdown.DEFAULT,
                 0);
