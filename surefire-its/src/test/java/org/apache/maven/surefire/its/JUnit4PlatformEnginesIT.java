@@ -24,6 +24,7 @@ import java.util.List;
 import org.apache.maven.surefire.its.fixture.OutputValidator;
 import org.apache.maven.surefire.its.fixture.SurefireJUnit4IntegrationTestCase;
 import org.apache.maven.surefire.its.fixture.VerificationException;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
@@ -58,7 +59,7 @@ public class JUnit4PlatformEnginesIT extends SurefireJUnit4IntegrationTestCase {
         return args;
     }
 
-    @org.junit.jupiter.api.Test
+    @Test
     void testToRegex() {
         String regex = toRegex(".[]()*");
         assertThat(regex).isEqualTo("\\.\\[\\]\\(\\).*");

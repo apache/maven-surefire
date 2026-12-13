@@ -21,9 +21,11 @@ package org.apache.maven.surefire.extensions.util;
 import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.StringTokenizer;
 import java.util.TreeMap;
@@ -34,7 +36,7 @@ import java.util.TreeMap;
  */
 public class Commandline {
     private static final boolean WINDOWS =
-            System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).startsWith("windows");
+            System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("windows");
 
     private static final char[] CMD_SPECIAL_CHARS = {' ', '\t', '&', '<', '>', '(', ')', '@', '^', '|'};
 
@@ -53,7 +55,7 @@ public class Commandline {
         String[] parts = translateCommandline(commandLine);
         if (parts.length > 0) {
             executable = parts[0];
-            arguments.addAll(java.util.Arrays.asList(parts).subList(1, parts.length));
+            arguments.addAll(Arrays.asList(parts).subList(1, parts.length));
         }
     }
 
