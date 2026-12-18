@@ -193,4 +193,32 @@ final class ModulePathJpmsArguments {
                 });
         return args;
     }
+
+    /**
+     * Checks only the supplied path elements for a named module. This is used for user-provided additional test
+     * classpath entries, which are absent from the resolved test dependency map but are placed on the module path
+     * for test-module runs.
+     */
+    static boolean containsNamedModule(
+            LocationManager locationManager, Collection<String> pathElements, String javaHome, String moduleName) {
+        if (pathElements == null || pathElements.isEmpty() || javaHome == null) {
+            return false;
+        }
+        try {
+            ResolvePathsResult<String> result = locationManager.resolvePaths(ResolvePathsRequest.ofStrings(pathElements)
+                    .setIncludeAllProviders(true)
+                    .setJdkHome(javaHome));
+            Map<String, JavaModuleDescriptor> descriptors = result.getPathElements();
+            if (descriptors != null) {
+                for (JavaModuleDescriptor descriptor : descriptors.values()) {
+                    if (descriptor != null && moduleName.equals(descriptor.name())) {
+                        return true;
+                    }
+                }
+            }
+        } catch (IOException ignored) {
+            // Additional classpath entries are user supplied. An unreadable entry cannot provide the module.
+        }
+        return false;
+    }
 }
