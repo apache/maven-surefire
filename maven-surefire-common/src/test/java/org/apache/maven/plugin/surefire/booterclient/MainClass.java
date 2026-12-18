@@ -27,6 +27,16 @@ public class MainClass {
     public static void main(String... args) throws IOException {
         if ("fail".equals(args[0])) {
             System.exit(1);
+        } else if ("hang".equals(args[0])) {
+            // hangs like a fork that never reports a test set, until the plugin sends the kill command
+            StringBuilder commands = new StringBuilder();
+            for (int b = System.in.read(); b != -1; b = System.in.read()) {
+                commands.append((char) b);
+                if (commands.indexOf("kill") != -1) {
+                    System.exit(1);
+                }
+            }
+            System.exit(1);
         } else {
             System.out.println(":maven-surefire-event:\u0003:bye:");
             String byeAck = ":maven-surefire-command:\u0007:bye-ack:";
