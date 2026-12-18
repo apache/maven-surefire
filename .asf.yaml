@@ -77,6 +77,9 @@ project:
       cc:
         - dev@maven.apache.org
         - users@maven.apache.org
+    vote_result_recipients:
+      cc:
+        - private@maven.apache.org
   features:
     atr_sync: true
     atr_sync_mode: full
