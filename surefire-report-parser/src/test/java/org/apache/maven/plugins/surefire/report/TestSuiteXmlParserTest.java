@@ -31,17 +31,21 @@ import org.apache.maven.plugins.surefire.report.ReportTestCase.FlakyFailure;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.xml.sax.SAXException;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.is;
+import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.startsWith;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -800,5 +804,97 @@ class TestSuiteXmlParserTest {
         assertThat(tests.get(1).getFullName(), is("org.acme.FlakyTest.testStable"));
         assertThat(tests.get(1).hasError(), is(false));
         assertThat(tests.get(1).hasFlakes(), is(false));
+    }
+
+    @Test
+    void testRejectsDoctypeWithExternalEntity(@TempDir Path tempDir) throws Exception {
+        Path secretFile = tempDir.resolve("secret.txt");
+        Files.write(secretFile, "SECRET_XXE_VALUE".getBytes(UTF_8));
+        String xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                + "<!DOCTYPE testsuite [\n"
+                + "  <!ENTITY xxe SYSTEM \"" + secretFile.toUri() + "\">\n"
+                + "]>\n"
+                + "<testsuite name=\"org.acme.XxeTest\" tests=\"1\" errors=\"0\" failures=\"1\" skipped=\"0\" time=\"0.1\">\n"
+                + "  <testcase classname=\"org.acme.XxeTest\" name=\"testXxe\" time=\"0.1\">\n"
+                + "    <failure message=\"fail\" type=\"AssertionError\">&xxe;</failure>\n"
+                + "  </testcase>\n"
+                + "</testsuite>";
+
+        TestSuiteXmlParser parser = new TestSuiteXmlParser(consoleLogger);
+        SAXException ex = assertThrows(
+                SAXException.class,
+                () -> parser.parse(new InputStreamReader(new ByteArrayInputStream(xml.getBytes(UTF_8)), UTF_8)));
+        assertThat(ex.getMessage(), not(containsString("SECRET_XXE_VALUE")));
+    }
+
+    @Test
+    void testRejectsInternalDoctypeDeclaration() {
+        String xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                + "<!DOCTYPE testsuite [\n"
+                + "  <!ENTITY expanded \"internal-entity\">\n"
+                + "]>\n"
+                + "<testsuite name=\"org.acme.DtdTest\" tests=\"1\" errors=\"0\" failures=\"0\" skipped=\"0\" time=\"0.1\">\n"
+                + "  <testcase classname=\"org.acme.DtdTest\" name=\"&expanded;\" time=\"0.1\"/>\n"
+                + "</testsuite>";
+
+        TestSuiteXmlParser parser = new TestSuiteXmlParser(consoleLogger);
+        assertThrows(
+                SAXException.class,
+                () -> parser.parse(new InputStreamReader(new ByteArrayInputStream(xml.getBytes(UTF_8)), UTF_8)));
+    }
+
+    @Test
+    void testRejectsExternalDtd(@TempDir Path tempDir) throws Exception {
+        Path externalDtd = tempDir.resolve("external.dtd");
+        Files.write(externalDtd, "<!ELEMENT testsuite ANY>".getBytes(UTF_8));
+        String xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                + "<!DOCTYPE testsuite SYSTEM \"" + externalDtd.toUri() + "\">\n"
+                + "<testsuite name=\"org.acme.ExternalDtdTest\" tests=\"0\" errors=\"0\" failures=\"0\" skipped=\"0\" time=\"0.1\"/>";
+
+        TestSuiteXmlParser parser = new TestSuiteXmlParser(consoleLogger);
+        assertThrows(
+                SAXException.class,
+                () -> parser.parse(new InputStreamReader(new ByteArrayInputStream(xml.getBytes(UTF_8)), UTF_8)));
+    }
+
+    @Test
+    void testDoesNotResolveXInclude(@TempDir Path tempDir) throws Exception {
+        Path secretFile = tempDir.resolve("secret.txt");
+        Files.write(secretFile, "SECRET_XINCLUDE_VALUE".getBytes(UTF_8));
+        String xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                + "<testsuite name=\"org.acme.XIncludeTest\" tests=\"1\" errors=\"0\" failures=\"1\" skipped=\"0\" time=\"0.1\">\n"
+                + "  <testcase classname=\"org.acme.XIncludeTest\" name=\"testXInclude\" time=\"0.1\">\n"
+                + "    <failure message=\"fail\" type=\"AssertionError\">"
+                + "<xi:include xmlns:xi=\"http://www.w3.org/2001/XInclude\" href=\"" + secretFile.toUri()
+                + "\" parse=\"text\"/></failure>\n"
+                + "  </testcase>\n"
+                + "</testsuite>";
+
+        TestSuiteXmlParser parser = new TestSuiteXmlParser(consoleLogger);
+        List<ReportTestSuite> suites =
+                parser.parse(new InputStreamReader(new ByteArrayInputStream(xml.getBytes(UTF_8)), UTF_8));
+        assertEquals(1, suites.size());
+        assertThat(
+                suites.get(0).getTestCases().get(0).getFailureDetail(), not(containsString("SECRET_XINCLUDE_VALUE")));
+    }
+
+    @Test
+    void testParsesValidReportWithSchemaLocationAndCharacterReferences() throws Exception {
+        String xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                + "<testsuite xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" "
+                + "xsi:noNamespaceSchemaLocation=\"https://maven.apache.org/surefire/maven-surefire-plugin/xsd/surefire-test-report-3.0.xsd\" "
+                + "version=\"3.0\" name=\"org.acme.SchemaTest\" time=\"0.123\" tests=\"1\" errors=\"0\" skipped=\"0\" failures=\"1\">\n"
+                + "  <testcase name=\"testQuote\" classname=\"org.acme.SchemaTest\" time=\"0.123\">\n"
+                + "    <failure message=\"it&apos;s &#x27;ok&#x27;\" type=\"AssertionError\">detail &#x27;quoted&#x27;</failure>\n"
+                + "  </testcase>\n"
+                + "</testsuite>";
+
+        TestSuiteXmlParser parser = new TestSuiteXmlParser(consoleLogger);
+        List<ReportTestSuite> suites =
+                parser.parse(new InputStreamReader(new ByteArrayInputStream(xml.getBytes(UTF_8)), UTF_8));
+        assertEquals(1, suites.size());
+        ReportTestCase testCase = suites.get(0).getTestCases().get(0);
+        assertEquals("it's 'ok'", testCase.getFailureMessage());
+        assertEquals("detail 'quoted'", testCase.getFailureDetail());
     }
 }

@@ -18,6 +18,7 @@
  */
 package org.apache.maven.plugins.surefire.report;
 
+import javax.xml.XMLConstants;
 import javax.xml.parsers.ParserConfigurationException;
 import javax.xml.parsers.SAXParser;
 import javax.xml.parsers.SAXParserFactory;
@@ -40,6 +41,14 @@ import org.xml.sax.helpers.DefaultHandler;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 public final class TestSuiteXmlParser extends DefaultHandler {
+    private static final String FEATURE_DISALLOW_DOCTYPE_DECL = "http://apache.org/xml/features/disallow-doctype-decl";
+    private static final String FEATURE_EXTERNAL_GENERAL_ENTITIES =
+            "http://xml.org/sax/features/external-general-entities";
+    private static final String FEATURE_EXTERNAL_PARAMETER_ENTITIES =
+            "http://xml.org/sax/features/external-parameter-entities";
+    private static final String FEATURE_LOAD_EXTERNAL_DTD =
+            "http://apache.org/xml/features/nonvalidating/load-external-dtd";
+
     private final ConsoleLogger consoleLogger;
 
     private ReportTestSuite defaultSuite;
@@ -78,9 +87,7 @@ public final class TestSuiteXmlParser extends DefaultHandler {
 
     public List<ReportTestSuite> parse(InputStreamReader stream)
             throws ParserConfigurationException, SAXException, IOException {
-        SAXParserFactory factory = SAXParserFactory.newInstance();
-
-        SAXParser saxParser = factory.newSAXParser();
+        SAXParser saxParser = createSecureSaxParser();
 
         valid = true;
 
@@ -98,6 +105,21 @@ public final class TestSuiteXmlParser extends DefaultHandler {
         }
 
         return suites;
+    }
+
+    private static SAXParser createSecureSaxParser() throws ParserConfigurationException, SAXException {
+        SAXParserFactory factory = SAXParserFactory.newInstance();
+        factory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+        factory.setFeature(FEATURE_DISALLOW_DOCTYPE_DECL, true);
+        factory.setFeature(FEATURE_EXTERNAL_GENERAL_ENTITIES, false);
+        factory.setFeature(FEATURE_EXTERNAL_PARAMETER_ENTITIES, false);
+        factory.setFeature(FEATURE_LOAD_EXTERNAL_DTD, false);
+        factory.setXIncludeAware(false);
+
+        SAXParser saxParser = factory.newSAXParser();
+        saxParser.setProperty(XMLConstants.ACCESS_EXTERNAL_DTD, "");
+        saxParser.setProperty(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
+        return saxParser;
     }
 
     /**
