@@ -14,12 +14,12 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-   
+
 name: Release Drafter
 on:
   push:
     branches:
-      - master
+      - maven-surefire-plugin-4.x
   workflow_dispatch:
 
 jobs:

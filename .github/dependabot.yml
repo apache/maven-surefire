@@ -17,9 +17,9 @@
 version: 2
 updates:
 - package-ecosystem: "maven"
-  target-branch: "master"
+  target-branch: "maven-surefire-plugin-4.x"
   labels:
-    - "master"
+    - "maven-surefire-plugin-4.x"
     - "dependencies"
   directory: "/"
   exclude-paths:
@@ -63,9 +63,9 @@ updates:
     - dependency-name: "org.junit*"
       versions: [">= 6.0.0"]
 - package-ecosystem: "github-actions"
-  target-branch: "master"
+  target-branch: "maven-surefire-plugin-4.x"
   labels:
-    - "master"
+    - "maven-surefire-plugin-4.x"
     - "dependencies"
     - "github_actions"
   commit-message:
