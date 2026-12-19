@@ -44,8 +44,14 @@ public class Surefire260TestWithIdenticalNamesIT extends SurefireJUnit4Integrati
 
     @Test
     public void testWithIdenticalNames() throws IOException {
+        /*
+         * Workaround for a Maven 4.0.0-rc-7 bug.
+         * https://github.com/apache/maven/issues/13521
+         * TODO: Remove this workaround after the next Maven 4 release.
+         */
         OutputValidator validator = unpack("surefire-260-testWithIdenticalNames")
                 .failNever()
+                .sysProp("maven.test.failure.ignore", "true")
                 .addSurefireReportGoal()
                 .executeCurrentGoals();
 
