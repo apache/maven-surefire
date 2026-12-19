@@ -49,6 +49,12 @@ public class Surefire570MultipleReportDirectoriesIT extends SurefireJUnit4Integr
         SurefireLauncher surefireLauncher = unpack().failNever();
         surefireLauncher.executeTest();
         surefireLauncher.reset();
+        /*
+         * Workaround for a Maven 4.0.0-rc-7 bug.
+         * https://github.com/apache/maven/issues/13521
+         * TODO: Remove this workaround after the next Maven 4 release.
+         */
+        surefireLauncher.sysProp("maven.test.failure.ignore", "true");
         surefireLauncher.executeSurefireReport();
         OutputValidator module1 = surefireLauncher.getSubProjectValidator("module1");
         TestFile reportFile = module1.getReportsFile("surefire.html");
