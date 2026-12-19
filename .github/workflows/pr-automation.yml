@@ -19,7 +19,7 @@ name: PR Automation
 on:
   push:
     branches:
-      - master
+      - maven-surefire-plugin-4.x
 
 jobs:
   pr-automation:
