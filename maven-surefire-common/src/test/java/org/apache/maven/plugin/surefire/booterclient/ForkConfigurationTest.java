@@ -22,6 +22,7 @@ import javax.annotation.Nonnull;
 
 import java.io.File;
 import java.io.IOException;
+import java.net.URLDecoder;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
@@ -523,7 +524,7 @@ public class ForkConfigurationTest {
                     continue;
                 }
                 // entries are URI-encoded; decode and resolve against manifest-jar parent
-                String decoded = java.net.URLDecoder.decode(entry.replace("+", "%2B"), "UTF-8");
+                String decoded = URLDecoder.decode(entry.replace("+", "%2B"), "UTF-8");
                 File resolved = new File(manifestJar.getParentFile(), decoded.replace('/', File.separatorChar));
                 if (resolved.getCanonicalPath().equals(classesDir.getCanonicalPath())
                         || resolved.getCanonicalPath().equals(classesDir.getCanonicalPath() + File.separator)) {

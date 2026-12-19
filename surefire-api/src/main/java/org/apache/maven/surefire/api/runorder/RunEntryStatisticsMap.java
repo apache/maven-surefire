@@ -45,7 +45,6 @@ import static java.lang.Integer.parseInt;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.nio.file.StandardCopyOption.ATOMIC_MOVE;
 import static java.nio.file.StandardCopyOption.REPLACE_EXISTING;
-import static java.util.Collections.sort;
 import static org.apache.maven.surefire.api.util.internal.StringUtils.NL;
 
 /**
@@ -143,7 +142,7 @@ public final class RunEntryStatisticsMap {
         OutputStream os = Files.newOutputStream(file);
         try (BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(os, UTF_8), 64 * 1024)) {
             List<RunEntryStatistics> items = new ArrayList<>(runEntryStatistics.values());
-            sort(items, new RunCountComparator());
+            items.sort(new RunCountComparator());
             for (Iterator<RunEntryStatistics> it = items.iterator(); it.hasNext(); ) {
                 RunEntryStatistics item = it.next();
                 ClassMethod test = item.getClassMethod();
@@ -227,7 +226,7 @@ public final class RunEntryStatisticsMap {
             PrioritizedTest prioritizedTest = new PrioritizedTest(clazz, pri);
             tests.add(prioritizedTest);
         }
-        sort(tests, new PrioritizedTestComparator());
+        tests.sort(new PrioritizedTestComparator());
         return tests;
     }
 
@@ -252,7 +251,7 @@ public final class RunEntryStatisticsMap {
         }
 
         List<Priority> items = new ArrayList<>(priorities.values());
-        sort(items, priorityComparator);
+        items.sort(priorityComparator);
         Map<String, Priority> result = new HashMap<>();
         int i = 0;
         for (Priority pri : items) {
