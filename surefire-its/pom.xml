@@ -277,6 +277,27 @@
               </execution>
             </executions>
           </plugin>
+          <plugin>
+            <!--
+              Parent of most IT projects. They find it by relative path, but Maven 4 needs it
+              in a repository when installing their artifacts, because of the consumer POMs.
+            -->
+            <artifactId>maven-install-plugin</artifactId>
+            <executions>
+              <execution>
+                <id>install-it-parent</id>
+                <goals>
+                  <goal>install-file</goal>
+                </goals>
+                <phase>pre-integration-test</phase>
+                <configuration>
+                  <file>${project.basedir}/src/test/resources/pom.xml</file>
+                  <pomFile>${project.basedir}/src/test/resources/pom.xml</pomFile>
+                  <localRepositoryPath>${settings.localRepository}</localRepositoryPath>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
         </plugins>
       </build>
     </profile>

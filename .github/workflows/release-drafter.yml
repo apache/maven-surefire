@@ -19,7 +19,7 @@ name: Release Drafter
 on:
   push:
     branches:
-      - maven-surefire-plugin-4.x
+      - surefire-4.x
   workflow_dispatch:
 
 jobs:

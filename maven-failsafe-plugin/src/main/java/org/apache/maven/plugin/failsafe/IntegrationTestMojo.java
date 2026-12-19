@@ -21,9 +21,12 @@ package org.apache.maven.plugin.failsafe;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
-import java.util.Date;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 
+import org.apache.maven.api.MonotonicClock;
+import org.apache.maven.execution.MavenSession;
 import org.apache.maven.plugin.MojoExecutionException;
 import org.apache.maven.plugin.MojoFailureException;
 import org.apache.maven.plugin.surefire.AbstractSurefireMojo;
@@ -647,9 +650,21 @@ public class IntegrationTestMojo extends AbstractSurefireMojo {
 
     // Another module can share the summary file and has its own plugin context, so check the file date too.
     private boolean isFromAnEarlierBuild(File summaryFile) {
-        Date buildStart =
-                getSession() == null ? null : getSession().getRequest().getStartTime();
-        return buildStart == null || summaryFile.lastModified() < buildStart.getTime();
+        MavenSession session = getSession();
+        if (session != null) {
+            Instant buildStart = session.getRequest().getStartInstant();
+            if (buildStart != null) {
+                /*
+                 * Maven 4 measures the start time with `MonotonicClock`, which is based on `System.nanoTime()`
+                 * since the initialization of that class. It may drift away from the wall clock used for file
+                 * dates, especially when the same Maven runtime executes many builds (e.g. embedded Maven).
+                 * The elapsed time is drift-free because both instants come from the same clock.
+                 */
+                Duration elapsed = Duration.between(buildStart, MonotonicClock.now());
+                return summaryFile.lastModified() < System.currentTimeMillis() - elapsed.toMillis();
+            }
+        }
+        return true;
     }
 
     private boolean isJarArtifact(File artifactFile) {

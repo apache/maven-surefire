@@ -45,7 +45,7 @@ Usage of [maven-surefire-plugin], [maven-failsafe-plugin], [maven-surefire-repor
 
 # Development Information
 
-Build the Surefire project using **Maven 3.9.0+** and **JDK 8+**.
+Build the Surefire project using **Maven 4.0.0-rc-7+** and **JDK 17+**.
 
 * In order to run tests for a release check during the Vote, the following memory requirements are needed:
 
@@ -69,7 +69,7 @@ Build the Surefire project using **Maven 3.9.0+** and **JDK 8+**.
     ```
     mvn install -P ide-development -f surefire-shared-utils/pom.xml
     ```
-    
+
   * In Eclipse, select _File > Import ... > Maven Project_
 
      * Select all projects (poms) except `surefire-shared-utils`,

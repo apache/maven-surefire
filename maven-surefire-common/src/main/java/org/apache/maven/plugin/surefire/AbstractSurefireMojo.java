@@ -48,6 +48,10 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.zip.ZipFile;
 
+import org.apache.maven.api.JavaToolchain;
+import org.apache.maven.api.Session;
+import org.apache.maven.api.Toolchain;
+import org.apache.maven.api.services.ToolchainManager;
 import org.apache.maven.artifact.Artifact;
 import org.apache.maven.artifact.DefaultArtifact;
 import org.apache.maven.artifact.handler.ArtifactHandler;
@@ -118,10 +122,6 @@ import org.apache.maven.surefire.providerapi.ProviderInfo;
 import org.apache.maven.surefire.providerapi.ProviderRequirements;
 import org.apache.maven.surefire.shared.io.FileUtils;
 import org.apache.maven.surefire.shared.lang3.StringUtils;
-import org.apache.maven.toolchain.DefaultToolchain;
-import org.apache.maven.toolchain.Toolchain;
-import org.apache.maven.toolchain.ToolchainManager;
-import org.apache.maven.toolchain.java.DefaultJavaToolChain;
 import org.codehaus.plexus.languages.java.jpms.JavaModuleDescriptor;
 import org.codehaus.plexus.languages.java.jpms.LocationManager;
 import org.codehaus.plexus.languages.java.jpms.ResolvePathRequest;
@@ -1252,7 +1252,7 @@ public abstract class AbstractSurefireMojo extends AbstractMojo implements Suref
         Toolchain tc = null;
 
         if (getJdkToolchain() != null) {
-            List<Toolchain> tcs = getToolchainManager().getToolchains(getSession(), "jdk", getJdkToolchain());
+            List<Toolchain> tcs = getToolchainManager().getToolchains(getApiSession(), "jdk", getJdkToolchain());
             if (tcs.isEmpty()) {
                 throw new MojoFailureException(
                         "Requested toolchain specification did not match any configured toolchain: "
@@ -1262,7 +1262,9 @@ public abstract class AbstractSurefireMojo extends AbstractMojo implements Suref
         }
 
         if (tc == null) {
-            tc = getToolchainManager().getToolchainFromBuildContext("jdk", getSession());
+            tc = getToolchainManager()
+                    .getToolchainFromBuildContext(getApiSession(), "jdk")
+                    .orElse(null);
         }
 
         return tc;
@@ -2815,19 +2817,14 @@ public abstract class AbstractSurefireMojo extends AbstractMojo implements Suref
         if (toolchain != null) {
             String jvmToUse = toolchain.findTool("java");
             if (isNotEmpty(jvmToUse)) {
-                boolean javaVersion9 = false;
                 String jdkHome = null;
+                boolean javaVersion9 = toolchain.matchesRequirements(JAVA_9_MATCHER)
+                        || toolchain.matchesRequirements(JAVA_9_MATCHER_OLD_NOTATION);
 
-                if (toolchain instanceof DefaultToolchain) {
-                    DefaultToolchain defaultToolchain = (DefaultToolchain) toolchain;
-                    javaVersion9 = defaultToolchain.matchesRequirements(JAVA_9_MATCHER)
-                            || defaultToolchain.matchesRequirements(JAVA_9_MATCHER_OLD_NOTATION);
-                }
-
-                if (toolchain instanceof DefaultJavaToolChain) {
-                    DefaultJavaToolChain defaultJavaToolChain = (DefaultJavaToolChain) toolchain;
+                if (toolchain instanceof JavaToolchain) {
+                    JavaToolchain javaToolchain = (JavaToolchain) toolchain;
                     if (!getEnvironmentVariables().containsKey("JAVA_HOME")) {
-                        jdkHome = defaultJavaToolChain.getJavaHome();
+                        jdkHome = javaToolchain.getJavaHome();
                         getEnvironmentVariables().put("JAVA_HOME", jdkHome);
                     }
                 }
@@ -3994,6 +3991,14 @@ public abstract class AbstractSurefireMojo extends AbstractMojo implements Suref
     @SuppressWarnings("UnusedDeclaration")
     public void setEnablePropertiesElement(boolean enablePropertiesElement) {
         this.enablePropertiesElement = enablePropertiesElement;
+    }
+
+    /**
+     * {@return the Maven 4 session, or {@code null} if none}
+     */
+    private Session getApiSession() {
+        MavenSession mavenSession = getSession();
+        return (mavenSession != null) ? mavenSession.getSession() : null;
     }
 
     public MavenSession getSession() {

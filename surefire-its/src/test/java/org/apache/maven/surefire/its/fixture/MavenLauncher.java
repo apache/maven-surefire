@@ -361,6 +361,21 @@ public final class MavenLauncher {
                 URL resource = cl.getResource("/pom.xml");
                 FileUtils.copyURLToFile(resource, parentPom);
             }
+            /*
+             * Make the directory of the parent POM the root of the projects to test.
+             * Otherwise, Maven 4 would take the root of the Surefire project, with its
+             * configuration in `.mvn` and its project-local repository.
+             *
+             * Note: a `root="true"` attribute in the parent POM cannot be used instead,
+             * because it requires model version 4.1.0. With that version, Maven 4 infers
+             * the subprojects from all sub-directories, i.e. from the projects of all
+             * integration tests. A parent POM may then be resolved to the POM of another
+             * test having the same coordinates (e.g. com.foo:com.foo:1.0.0).
+             */
+            File rootMarker = new File(tempDir.getParentFile(), ".mvn");
+            if (!rootMarker.isDirectory() && !rootMarker.mkdirs()) {
+                throw new IOException("Cannot create " + rootMarker);
+            }
 
             FileUtils.deleteDirectory(testDir);
             File file = ResourceExtractor.extractResourceToDestination(cl, resourcePath, tempDir, true);

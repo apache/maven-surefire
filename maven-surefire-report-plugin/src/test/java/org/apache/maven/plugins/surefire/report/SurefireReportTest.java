@@ -21,32 +21,107 @@ package org.apache.maven.plugins.surefire.report;
 import javax.inject.Inject;
 
 import java.io.File;
+import java.net.URI;
+import java.net.URL;
 import java.nio.file.Files;
+import java.nio.file.Path;
 
+import org.apache.maven.api.di.Provides;
 import org.apache.maven.api.plugin.testing.Basedir;
 import org.apache.maven.api.plugin.testing.InjectMojo;
 import org.apache.maven.api.plugin.testing.MojoTest;
+import org.apache.maven.execution.MavenSession;
+import org.apache.maven.model.Build;
 import org.apache.maven.project.MavenProject;
+import org.eclipse.aether.DefaultRepositorySystemSession;
+import org.eclipse.aether.internal.impl.SimpleLocalRepositoryManagerFactory;
+import org.eclipse.aether.repository.LocalRepository;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import static org.apache.maven.api.plugin.testing.MojoExtension.getBasedir;
 import static org.apache.maven.api.plugin.testing.MojoExtension.getVariableValueFromObject;
 import static org.apache.maven.plugins.surefire.report.Utils.toSystemNewLine;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.when;
 
 /**
  * @author <a href="mailto:aramirez@apache.org">Allan Ramirez</a>
  */
 @SuppressWarnings("checkstyle:linelength")
-@MojoTest(realRepositorySession = true)
+@MojoTest
 @Basedir("/unit")
 class SurefireReportTest {
 
     @Inject
     protected MavenProject mavenProject;
+
+    /**
+     * The session mocked by the test harness.
+     */
+    @Inject
+    private MavenSession session;
+
+    /**
+     * Provides the project instead of letting the test harness create a mock.
+     * The project of harness 3.5.1 adds the source roots before setting the base directory,
+     * which causes a {@link NullPointerException} with Maven 4 because the roots are resolved
+     * against the base directory. This method creates the same project in the reverse order.
+     *
+     * @return the Maven project with the base directory of the test
+     */
+    @Provides
+    @SuppressWarnings("unused")
+    MavenProject project() {
+        File basedir = new File(getBasedir());
+        Build build = new Build();
+        build.setDirectory(new File(basedir, "target").getPath());
+        build.setOutputDirectory(new File(basedir, "target/classes").getPath());
+        build.setTestOutputDirectory(new File(basedir, "target/test-classes").getPath());
+        build.setSourceDirectory(new File(basedir, "src/main/java").getPath());
+        build.setTestSourceDirectory(new File(basedir, "src/test/java").getPath());
+
+        MavenProject project = new MavenProject();
+        project.setFile(new File(basedir, "pom.xml"));
+        project.setBuild(build);
+        project.addCompileSourceRoot(build.getSourceDirectory());
+        project.addTestCompileSourceRoot(build.getTestSourceDirectory());
+        return project;
+    }
+
+    /**
+     * Gives a repository session to the mocked Maven session, because the report needs one for the site model.
+     * The {@code realRepositorySession} option of the test harness 3.5.1 does not work with Maven 4,
+     * because it depends on an internal API of Maven 3. This session uses the local repository of
+     * the build, which contains the skin of the site.
+     *
+     * <p>The local repository is inferred from the location of the skin JAR file, which is in the
+     * test class path. The {@code ${settings.localRepository}} expression is not used because, with
+     * Maven 4.0.0-rc-7 on Windows, it did not give a directory where the skin could be found.</p>
+     *
+     * @throws Exception if the local repository manager cannot be created
+     */
+    @BeforeEach
+    void setRepositorySession() throws Exception {
+        URL skin = getClass()
+                .getClassLoader()
+                .getResource("META-INF/maven/org.apache.maven.skins/maven-fluido-skin/pom.properties");
+        assertNotNull(skin, "The skin should be in the test class path.");
+        assertEquals("jar", skin.getProtocol(), "The skin should be in a JAR file.");
+        String path = skin.getPath();
+        // Path in the local repository: org/apache/maven/skins/maven-fluido-skin/<version>/<file>.jar
+        path = path.substring(0, path.lastIndexOf("/org/"));
+        Path localRepository = Path.of(new URI(path));
+        DefaultRepositorySystemSession repoSession = new DefaultRepositorySystemSession(h -> false);
+        repoSession.setLocalRepositoryManager(new SimpleLocalRepositoryManagerFactory()
+                .newInstance(repoSession, new LocalRepository(localRepository)));
+        when(session.getRepositorySession()).thenReturn(repoSession);
+    }
 
     @Test
     @InjectMojo(goal = "report", pom = "basic-surefire-report-test/plugin-config.xml")

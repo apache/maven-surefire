@@ -44,13 +44,13 @@ public class FailFastJUnit4IT extends AbstractFailFastIT {
         //                                                                                            errors
         //                                                                                                  skipped
         //                                                                                                        pipes
-        args.add(new Object[] {"junit4-oneFork-ff1", "junit4", props(1, 1, true), 5, 0, 1, 4, true});
-        args.add(new Object[] {"junit4-oneFork-ff2", "junit4", props(1, 2, true), 5, 0, 2, 3, true});
-        args.add(new Object[] {"junit4-twoForks-ff1", "junit4", props(2, 1, true), 5, 0, 2, 3, true});
-        args.add(new Object[] {"junit4-twoForks-ff2", "junit4", props(2, 2, true), 5, 0, 2, 2, true});
-        args.add(new Object[] {"junit4-twoForks-ff2-tcp", "junit4", props(2, 2, true), 5, 0, 2, 2, false});
-        args.add(new Object[] {"junit4-oneFork-ff3", "junit4", props(1, 3, true), 5, 0, 2, 0, true});
-        args.add(new Object[] {"junit4-twoForks-ff3", "junit4", props(2, 3, true), 5, 0, 2, 0, true});
+        args.add(new Object[] {"junit4-oneFork-ff1", null, props(1, 1, true), 5, 0, 1, 4, true});
+        args.add(new Object[] {"junit4-oneFork-ff2", null, props(1, 2, true), 5, 0, 2, 3, true});
+        args.add(new Object[] {"junit4-twoForks-ff1", null, props(2, 1, true), 5, 0, 2, 3, true});
+        args.add(new Object[] {"junit4-twoForks-ff2", null, props(2, 2, true), 5, 0, 2, 2, true});
+        args.add(new Object[] {"junit4-twoForks-ff2-tcp", null, props(2, 2, true), 5, 0, 2, 2, false});
+        args.add(new Object[] {"junit4-oneFork-ff3", null, props(1, 3, true), 5, 0, 2, 0, true});
+        args.add(new Object[] {"junit4-twoForks-ff3", null, props(2, 3, true), 5, 0, 2, 0, true});
         return args;
     }
 
