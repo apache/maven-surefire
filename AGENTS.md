@@ -124,7 +124,7 @@ Tests execute in a **forked JVM** separate from the Maven process:
 
 All test frameworks execute through the unified JUnit Platform provider (`surefire-providers/surefire-junit-platform`):
 - **JUnit 5**: Natively via Jupiter Engine
-- **JUnit 4** (4.12+): Via Vintage Engine  
+- **JUnit 4** (4.12+): Via Vintage Engine
 - **TestNG** (6.14.3+): Via TestNG JUnit Platform Engine
 
 ### Shading Strategy
@@ -139,14 +139,12 @@ All test frameworks execute through the unified JUnit Platform provider (`surefi
 ## Key Conventions
 
 ### Java Version
-- Source/target is **Java 8**
-- The `animal-sniffer-maven-plugin` enforces the `java18` API signature
-- JDK 9+ APIs must be accessed via reflection (see `ProcessHandleChecker` using `ReflectionUtils`)
+- Source/target is **Java 17**
 
 ### Reflection Utilities
 When accessing APIs not available at compile time, use `ReflectionUtils` from `surefire-api`:
 - `tryLoadClass(classLoader, className)` → returns `null` on failure
-- `tryGetMethod(clazz, name, params)` → returns `null` on failure  
+- `tryGetMethod(clazz, name, params)` → returns `null` on failure
 - `invokeMethodWithArray(target, method, args)` → wraps exceptions in `SurefireReflectionException`
 
 ### IDE Setup
@@ -187,13 +185,13 @@ Note `StatelessXmlReporterTest` asserts against the full `System.getProperties()
 
 ## Development Requirements
 
-- **Maven**: 3.6.3+
-- **JDK**: 8+
+- **Maven**: 4.0.0-rc-7+
+- **JDK**: 17+
 - **Memory requirements** for release testing:
   ```bash
   # Linux/Unix
   export MAVEN_OPTS="-server -Xmx512m -XX:MetaspaceSize=128m -XX:MaxMetaspaceSize=384m -XX:+UseG1GC -XX:+UseStringDeduplication -XX:+TieredCompilation -XX:TieredStopAtLevel=1 -XX:SoftRefLRUPolicyMSPerMB=50 -Djava.awt.headless=true"
-  
+
   # Windows
   set MAVEN_OPTS="-server -Xmx256m -XX:MetaspaceSize=128m -XX:MaxMetaspaceSize=384m -XX:+UseG1GC -XX:+UseStringDeduplication -XX:+TieredCompilation -XX:TieredStopAtLevel=1 -XX:SoftRefLRUPolicyMSPerMB=50 -Djava.awt.headless=true"
   ```

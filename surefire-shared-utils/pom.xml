@@ -38,31 +38,38 @@
     </license>
   </licenses>
 
+  <!-- All dependencies are optional because they are shaded in the JAR. Maven 4 consumer POMs
+       ignore the dependency-reduced POM, so the dependencies would be transitive otherwise. -->
   <dependencies>
     <dependency>
       <groupId>org.apache.maven.shared</groupId>
       <artifactId>maven-shared-utils</artifactId>
       <scope>runtime</scope>
+      <optional>true</optional>
     </dependency>
     <dependency>
       <groupId>commons-io</groupId>
       <artifactId>commons-io</artifactId>
       <scope>runtime</scope>
+      <optional>true</optional>
     </dependency>
     <dependency>
       <groupId>org.apache.commons</groupId>
       <artifactId>commons-lang3</artifactId>
       <scope>runtime</scope>
+      <optional>true</optional>
     </dependency>
     <dependency>
       <groupId>org.apache.commons</groupId>
       <artifactId>commons-compress</artifactId>
       <scope>runtime</scope>
+      <optional>true</optional>
     </dependency>
     <dependency>
       <groupId>org.codehaus.plexus</groupId>
       <artifactId>plexus-xml</artifactId>
       <scope>runtime</scope>
+      <optional>true</optional>
       <exclusions>
         <!-- plexus-xml 3.x references nothing from it; Maven provides it to the plugin -->
         <exclusion>

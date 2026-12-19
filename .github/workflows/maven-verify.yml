@@ -26,14 +26,15 @@ jobs:
     name: Verify
     uses: apache/maven-gh-actions-shared/.github/workflows/maven-verify.yml@v5
     with:
-      jdk-matrix: '[ "8", "11", "17", "21" ]'
-      ff-jdk: '21'
+      maven4-build: true
+      maven4-version: '4.0.0-rc-7' # the same as used in project
+      jdk-matrix: '[ "17", "25" ]'
+      ff-jdk: '25'
       ff-goal: 'clean install site site:stage -P reporting -nsu'
       ff-site-goal: '-v'
       # setup-java installs these and exports JAVA_HOME_<version>_<arch> for each one.
       # 25 is newer than anything in jdk-matrix, so it can act as the toolchain JDK.
       jdk-toolchain: |
-        11
         17
         21
         25

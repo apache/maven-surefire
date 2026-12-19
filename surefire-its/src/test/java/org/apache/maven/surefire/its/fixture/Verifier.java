@@ -65,6 +65,24 @@ public class Verifier {
     private static final ExecutorHelper EXECUTOR_HELPER =
             ExecutorHelper.forExecutors(ExecutorHelper.Mode.AUTO, EMBEDDED_MAVEN_EXECUTOR, FORKED_MAVEN_EXECUTOR);
 
+    /**
+     * System properties for writing the log of the Maven build with a specified encoding.
+     * The log may be written by two writers: the Maven logger, which writes through a JLine terminal encoded
+     * with {@code org.jline.terminal.stdout.encoding} or {@code stdout.encoding}, or {@code System.out},
+     * which is a {@code PrintStream} encoded with {@code stdout.encoding} in the forked executor.
+     * Since Java 18, the default charset is UTF-8 on all platforms. Therefore, on Windows,
+     * the two writers may use different encodings unless the encodings are specified explicitly.
+     *
+     * <p>The embedded executor sets these properties as JVM system properties during the build,
+     * while the forked executor passes them to the JVM of the Maven process.</p>
+     */
+    private static final String[] LOG_ENCODING_PROPERTIES = {
+        "org.jline.terminal.stdout.encoding",
+        "org.jline.terminal.stderr.encoding",
+        "stdout.encoding",
+        "stderr.encoding",
+    };
+
     private final String basedir;
 
     private final String[] defaultCliArguments;
@@ -196,6 +214,11 @@ public class Verifier {
                     .arguments(args)
                     .stdOut(sink)
                     .stdErr(sink);
+
+            String encoding = Charset.defaultCharset().name();
+            for (String property : LOG_ENCODING_PROPERTIES) {
+                builder.jvmSystemProperty(property, encoding);
+            }
             if (!environmentVariables.isEmpty()) {
                 builder.environmentVariables(environmentVariables);
             }
