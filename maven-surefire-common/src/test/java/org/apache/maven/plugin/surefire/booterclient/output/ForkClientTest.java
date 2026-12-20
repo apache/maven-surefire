@@ -1756,6 +1756,79 @@ public class ForkClientTest {
     }
 
     @Test
+    public void killIsSentAgainWhileTheTimedOutForkKeepsRunning() {
+        NotifiableTestStream stream = mock(NotifiableTestStream.class);
+        AtomicInteger listenerCalls = new AtomicInteger();
+        ForkClient client = new ForkClient(mock(DefaultReporterFactory.class), stream, 1);
+        client.setTimeoutDetectedListener(listenerCalls::incrementAndGet);
+        long launchedAt = System.currentTimeMillis();
+        client.forkStarted(launchedAt);
+
+        client.tryToTimeout(launchedAt + 1000L, 1, Runnable::run);
+        verify(stream).shutdown(Shutdown.KILL);
+
+        // a fork that is still starting up drops a kill it gets before it listens for it
+        client.tryToTimeout(launchedAt + 5999L, 1, Runnable::run);
+        verify(stream).shutdown(Shutdown.KILL);
+
+        client.tryToTimeout(launchedAt + 6000L, 1, Runnable::run);
+        verify(stream, times(2)).shutdown(Shutdown.KILL);
+
+        client.tryToTimeout(launchedAt + 11000L, 1, Runnable::run);
+        verify(stream, times(3)).shutdown(Shutdown.KILL);
+
+        assertThat(listenerCalls).hasValue(1);
+        assertThat(client.hadTimeout()).isTrue();
+    }
+
+    @Test
+    public void killIsNotSentAgainBeforeTheTimeoutListenerHasFinished() throws Exception {
+        NotifiableTestStream stream = mock(NotifiableTestStream.class);
+        ForkClient client = startedForkClient(stream, 1);
+        CountDownLatch dumping = new CountDownLatch(1);
+        CountDownLatch dumpDone = new CountDownLatch(1);
+        client.setTimeoutDetectedListener(() -> {
+            dumping.countDown();
+            try {
+                dumpDone.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            long now = System.currentTimeMillis();
+            client.tryToTimeout(now + 1000L, 1, executor);
+            assertThat(dumping.await(5L, TimeUnit.SECONDS)).isTrue();
+
+            // the thread dump of the fork is still being taken, so the fork must stay alive
+            client.tryToTimeout(now + 60000L, 1, executor);
+            verify(stream, never()).shutdown(Shutdown.KILL);
+
+            dumpDone.countDown();
+            verify(stream, timeout(5000L)).shutdown(Shutdown.KILL);
+        } finally {
+            dumpDone.countDown();
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    public void killIsNotSentAgainAfterTheForkSaidGoodbye() {
+        NotifiableTestStream stream = mock(NotifiableTestStream.class);
+        ForkClient client = startedForkClient(stream, 1);
+        long now = System.currentTimeMillis();
+
+        client.tryToTimeout(now + 1000L, 1, Runnable::run);
+        client.handleEvent(new ControlByeEvent());
+        client.tryToTimeout(now + 60000L, 1, Runnable::run);
+
+        verify(stream).shutdown(Shutdown.KILL);
+        verify(stream).acknowledgeByeEventReceived();
+        verifyNoMoreInteractions(stream);
+    }
+
+    @Test
     public void forkThatIsNotStartedDoesNotTimeOut() {
         NotifiableTestStream stream = mock(NotifiableTestStream.class);
         ForkClient client = new ForkClient(mock(DefaultReporterFactory.class), stream, 1);

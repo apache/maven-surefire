@@ -637,7 +637,9 @@ public class ForkStarter {
         try (CommandlineExecutor exec = new CommandlineExecutor(cli, countdownCloseable)) {
             forkChannel.tryConnectToClient();
             CommandlineStreams streams = exec.execute();
-            forkClient.forkStarted(currentTimeMillis());
+            if (!waitsForDebugger(cli)) {
+                forkClient.forkStarted(currentTimeMillis());
+            }
             closer.addCloseable(streams);
             forkChannel.setForkedProcess(exec.getProcess());
 
@@ -775,6 +777,19 @@ public class ForkStarter {
         }
     }
 
+    /**
+     * A fork started with a debugger (see {@code ForkedBooter#isDebugging}) may wait for the IDE to attach, which
+     * can take any time, so its timeout only starts with its first test set.
+     */
+    static boolean waitsForDebugger(Commandline cli) {
+        for (String argument : cli.getArguments()) {
+            if ("-Xdebug".equals(argument) || argument.startsWith("-agentlib:jdwp")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static Stoppable bindErrorStream(
             int forkNumber, CountdownCloseable countdownCloseable, CommandlineStreams streams, Object errorStreamLock) {
         EventHandler<String> errConsumer = new NativeStdErrStreamConsumer(errorStreamLock);
@@ -883,7 +898,7 @@ public class ForkStarter {
             ForkClient forkClient = new ForkClient(forkedReporterFactory, stream, forkNumber);
             ForkNodeFactory node = forkConfiguration.getForkNodeFactory();
             if (!forkConfiguration.getPluginPlatform().isShutdown()) {
-                fork(
+                RunResult result = fork(
                         null,
                         props,
                         forkClient,
@@ -893,6 +908,12 @@ public class ForkStarter {
                         node,
                         false,
                         discoveryFile.getAbsolutePath());
+                if (result.isTimeout()) {
+                    // the list of test classes is incomplete, so running it could pass a build that ran no tests
+                    throw new SurefireBooterForkException("The test-listing fork was killed after "
+                            + forkedProcessTimeoutInSeconds
+                            + " seconds (forkedProcessTimeoutInSeconds) before it listed the test classes.");
+                }
             }
             List<String> testClassNames = readTestClassNames(discoveryFile);
             if (testClassNames.isEmpty()) {
