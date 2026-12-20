@@ -21,6 +21,8 @@ package org.apache.maven.plugin.surefire.runorder;
 import java.io.File;
 import java.io.IOException;
 
+import org.apache.maven.plugin.surefire.log.api.ConsoleLogger;
+import org.apache.maven.plugin.surefire.log.api.NullConsoleLogger;
 import org.apache.maven.surefire.api.report.ReportEntry;
 import org.apache.maven.surefire.api.runorder.RunEntryStatisticsMap;
 
@@ -38,8 +40,16 @@ public class StatisticsReporter {
 
     private boolean hasNewResults;
 
+    public StatisticsReporter(File dataFile, ConsoleLogger logger) {
+        this(dataFile, fromFile(dataFile, logger), new RunEntryStatisticsMap());
+    }
+
+    /**
+     * @deprecated use {@link #StatisticsReporter(File, ConsoleLogger)}, which reports malformed lines of the file
+     */
+    @Deprecated
     public StatisticsReporter(File dataFile) {
-        this(dataFile, fromFile(dataFile), new RunEntryStatisticsMap());
+        this(dataFile, new NullConsoleLogger());
     }
 
     protected StatisticsReporter(File dataFile, RunEntryStatisticsMap existing, RunEntryStatisticsMap newResults) {

@@ -144,7 +144,7 @@ public class DefaultReporterFactory implements ReporterFactory, ReportsMerger {
     }
 
     private StatisticsReporter createStatisticsReporter() {
-        StatisticsReporter statisticsReporter = reportConfiguration.getStatisticsReporter();
+        StatisticsReporter statisticsReporter = reportConfiguration.getStatisticsReporter(consoleLogger);
         return useNonNull(statisticsReporter, NullStatisticsReporter.INSTANCE);
     }
 

@@ -28,6 +28,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 
+import org.apache.maven.plugin.surefire.log.api.ConsoleLogger;
 import org.apache.maven.surefire.api.report.ReportEntry;
 import org.apache.maven.surefire.api.report.SimpleReportEntry;
 import org.apache.maven.surefire.api.runorder.RunEntryStatistics;
@@ -35,6 +36,7 @@ import org.apache.maven.surefire.api.runorder.RunEntryStatisticsMap;
 import org.apache.maven.surefire.api.util.SureFireFileManager;
 import org.apache.maven.surefire.api.util.internal.ClassMethod;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
 import org.junit.jupiter.api.io.TempDir;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
@@ -43,6 +45,12 @@ import static org.apache.maven.surefire.api.util.internal.StringUtils.NL;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.condition.OS.WINDOWS;
+import static org.mockito.ArgumentMatchers.startsWith;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 
 /**
  * @author Kristian Rosenvold
@@ -132,6 +140,24 @@ public class RunEntryStatisticsMapTest {
     }
 
     @Test
+    @DisabledOnOs(WINDOWS)
+    @SuppressWarnings("checkstyle:magicnumber")
+    public void testSerializeReplacesSymlinkInsteadOfWritingThroughIt(@TempDir File dir) throws Exception {
+        File statsFile = new File(dir, ".surefire-stats");
+        File linkTarget = new File(dir, "elsewhere");
+        Files.createSymbolicLink(statsFile.toPath(), linkTarget.toPath());
+        RunEntryStatisticsMap newResults = new RunEntryStatisticsMap();
+        newResults.add(
+                newResults.createNextGeneration(new SimpleReportEntry(NORMAL_RUN, 0L, "abc", null, null, null, 42)));
+
+        newResults.serialize(statsFile);
+
+        assertThat(Files.isSymbolicLink(statsFile.toPath())).isFalse();
+        assertThat(Files.readAllLines(statsFile.toPath(), UTF_8)).containsExactly("1,42,abc,");
+        assertThat(linkTarget).doesNotExist();
+    }
+
+    @Test
     @SuppressWarnings("checkstyle:magicnumber")
     public void testSerializeClassFollowedByMethod() throws Exception {
         File data = SureFireFileManager.createTempFile("surefire-unit", "test");
@@ -164,6 +190,144 @@ public class RunEntryStatisticsMapTest {
                 (RunEntryStatistics) runEntryStatistics.values().iterator().next();
         assertThat(statistics.getRunTime()).isEqualTo(42);
         assertThat(statistics.getSuccessfulBuilds()).isEqualTo(1);
+    }
+
+    @Test
+    @SuppressWarnings("checkstyle:magicnumber")
+    public void testMalformedLinesAreSkippedWithWarning(@TempDir File dir) throws Exception {
+        File data = new File(dir, ".surefire-stats");
+        String content = "1,42,abc,good\n"
+                + "no commas\n"
+                + "1,17\n"
+                + "x,17,abc,notANumber\n"
+                // continues the line skipped before, must not end up in the method name of another entry
+                + " orphan\n"
+                + "2,50,abd,alsoGood\n";
+        Files.write(data.toPath(), content.getBytes(UTF_8));
+        ConsoleLogger logger = mock(ConsoleLogger.class);
+
+        Map<ClassMethod, RunEntryStatistics> entries =
+                getInternalState(RunEntryStatisticsMap.fromFile(data, logger), "runEntryStatistics");
+
+        assertThat(entries).containsOnlyKeys(new ClassMethod("abc", "good"), new ClassMethod("abd", "alsoGood"));
+        RunEntryStatistics alsoGood = entries.get(new ClassMethod("abd", "alsoGood"));
+        assertThat(alsoGood.getSuccessfulBuilds()).isEqualTo(2);
+        assertThat(alsoGood.getRunTime()).isEqualTo(50);
+        for (int line = 2; line <= 5; line++) {
+            verify(logger).warning("Skipping malformed line " + line + " of the run order statistics file " + data);
+        }
+        verifyNoMoreInteractions(logger);
+    }
+
+    @Test
+    @SuppressWarnings("checkstyle:magicnumber")
+    public void testBlankLineIsSkippedWithWarning(@TempDir File dir) throws Exception {
+        File data = new File(dir, ".surefire-stats");
+        Files.write(data.toPath(), "1,42,abc,first\n\n1,17,abc,second\n".getBytes(UTF_8));
+        ConsoleLogger logger = mock(ConsoleLogger.class);
+
+        Map<ClassMethod, ?> entries =
+                getInternalState(RunEntryStatisticsMap.fromFile(data, logger), "runEntryStatistics");
+
+        assertThat(entries).containsOnlyKeys(new ClassMethod("abc", "first"), new ClassMethod("abc", "second"));
+        verify(logger).warning("Skipping malformed line 2 of the run order statistics file " + data);
+        verifyNoMoreInteractions(logger);
+    }
+
+    @Test
+    @SuppressWarnings("checkstyle:magicnumber")
+    public void testWarningsForMalformedLinesStopAfterTen(@TempDir File dir) throws Exception {
+        File data = new File(dir, ".surefire-stats");
+        StringBuilder content = new StringBuilder("1,42,abc,good\n");
+        for (int i = 0; i < 13; i++) {
+            content.append("malformed\n");
+        }
+        Files.write(data.toPath(), content.toString().getBytes(UTF_8));
+        ConsoleLogger logger = mock(ConsoleLogger.class);
+
+        Map<ClassMethod, ?> entries =
+                getInternalState(RunEntryStatisticsMap.fromFile(data, logger), "runEntryStatistics");
+
+        assertThat(entries).containsOnlyKeys(new ClassMethod("abc", "good"));
+        for (int line = 2; line <= 11; line++) {
+            verify(logger).warning("Skipping malformed line " + line + " of the run order statistics file " + data);
+        }
+        verify(logger).warning("Skipped 3 more malformed lines of the run order statistics file " + data);
+        verifyNoMoreInteractions(logger);
+    }
+
+    @Test
+    @SuppressWarnings("checkstyle:magicnumber")
+    public void testTenMalformedLinesGetNoSummaryWarning(@TempDir File dir) throws Exception {
+        File data = new File(dir, ".surefire-stats");
+        StringBuilder content = new StringBuilder();
+        for (int i = 0; i < 10; i++) {
+            content.append("malformed\n");
+        }
+        Files.write(data.toPath(), content.toString().getBytes(UTF_8));
+        ConsoleLogger logger = mock(ConsoleLogger.class);
+
+        Map<ClassMethod, ?> entries =
+                getInternalState(RunEntryStatisticsMap.fromFile(data, logger), "runEntryStatistics");
+
+        assertThat(entries).isEmpty();
+        for (int line = 1; line <= 10; line++) {
+            verify(logger).warning("Skipping malformed line " + line + " of the run order statistics file " + data);
+        }
+        verifyNoMoreInteractions(logger);
+    }
+
+    @Test
+    public void testMissingStatisticsFileIsEmptyWithoutWarning(@TempDir File dir) {
+        File data = new File(dir, ".surefire-stats");
+        ConsoleLogger logger = mock(ConsoleLogger.class);
+
+        Map<ClassMethod, ?> entries =
+                getInternalState(RunEntryStatisticsMap.fromFile(data, logger), "runEntryStatistics");
+
+        assertThat(entries).isEmpty();
+        verifyNoInteractions(logger);
+    }
+
+    @Test
+    public void testStatisticsFileThatCannotBeReadIsIgnoredWithWarning(@TempDir File dir) {
+        // a directory fails when it is opened on some platforms and when it is read on others
+        File data = new File(dir, ".surefire-stats");
+        assertThat(data.mkdir()).isTrue();
+        ConsoleLogger logger = mock(ConsoleLogger.class);
+
+        Map<ClassMethod, ?> entries =
+                getInternalState(RunEntryStatisticsMap.fromFile(data, logger), "runEntryStatistics");
+
+        assertThat(entries).isEmpty();
+        verify(logger).warning(startsWith("Could not read the run order statistics file " + data + ": "));
+        verifyNoMoreInteractions(logger);
+    }
+
+    @Test
+    @SuppressWarnings("checkstyle:magicnumber")
+    public void testValidFileRoundTripsWithoutWarnings(@TempDir File dir) throws Exception {
+        File data = new File(dir, ".surefire-stats");
+        RunEntryStatisticsMap written = new RunEntryStatisticsMap();
+        written.add(written.createNextGeneration(
+                new SimpleReportEntry(NORMAL_RUN, 0L, "abc", null, "line1\nline2", null, 42)));
+        written.add(written.createNextGenerationFailure(
+                new SimpleReportEntry(NORMAL_RUN, 0L, "abd", null, "test", null, 17)));
+        written.serialize(data);
+        ConsoleLogger logger = mock(ConsoleLogger.class);
+
+        Map<ClassMethod, RunEntryStatistics> readBack =
+                getInternalState(RunEntryStatisticsMap.fromFile(data, logger), "runEntryStatistics");
+
+        assertThat(readBack)
+                .containsOnlyKeys(new ClassMethod("abc", "line1" + NL + "line2"), new ClassMethod("abd", "test"));
+        RunEntryStatistics multiLine = readBack.get(new ClassMethod("abc", "line1" + NL + "line2"));
+        assertThat(multiLine.getSuccessfulBuilds()).isEqualTo(1);
+        assertThat(multiLine.getRunTime()).isEqualTo(42);
+        RunEntryStatistics failed = readBack.get(new ClassMethod("abd", "test"));
+        assertThat(failed.getSuccessfulBuilds()).isEqualTo(0);
+        assertThat(failed.getRunTime()).isEqualTo(17);
+        verifyNoInteractions(logger);
     }
 
     @Test
