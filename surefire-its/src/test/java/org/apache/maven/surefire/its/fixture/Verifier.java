@@ -236,12 +236,19 @@ public class Verifier {
                     .arguments(args)
                     .stdOut(sink)
                     .stdErr(sink);
-            if (!environmentVariables.isEmpty()) {
-                builder.environmentVariables(environmentVariables);
-            }
             if (forked) {
-                // appended to MAVEN_OPTS by ForkedMavenExecutor
+                // ForkedMavenExecutor appends the JVM arguments to the MAVEN_OPTS of the request's environment
+                // only and then overwrites the inherited MAVEN_OPTS with it, so carry the inherited value over
+                // unless the test sets MAVEN_OPTS itself
+                Map<String, String> env = new HashMap<>(environmentVariables);
+                String inheritedMavenOpts = System.getenv("MAVEN_OPTS");
+                if (!env.containsKey("MAVEN_OPTS") && inheritedMavenOpts != null) {
+                    env.put("MAVEN_OPTS", inheritedMavenOpts);
+                }
+                builder.environmentVariables(env);
                 builder.jvmArguments(FORKED_STDIO_ENCODING_ARGUMENTS);
+            } else if (!environmentVariables.isEmpty()) {
+                builder.environmentVariables(environmentVariables);
             }
             ExecutorRequest request = builder.build();
 
