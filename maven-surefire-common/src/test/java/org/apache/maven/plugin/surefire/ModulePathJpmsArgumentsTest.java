@@ -18,24 +18,34 @@
  */
 package org.apache.maven.plugin.surefire;
 
+import java.io.IOException;
+import java.math.BigDecimal;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.apache.maven.plugin.surefire.log.PluginConsoleLogger;
 import org.apache.maven.surefire.booter.Classpath;
 import org.apache.maven.surefire.providerapi.ProviderRequirements;
 import org.codehaus.plexus.languages.java.jpms.JavaModuleDescriptor;
+import org.codehaus.plexus.languages.java.jpms.LocationManager;
 import org.codehaus.plexus.languages.java.jpms.ModuleNameSource;
+import org.codehaus.plexus.languages.java.jpms.ResolvePathsRequest;
 import org.codehaus.plexus.languages.java.jpms.ResolvePathsResult;
+import org.codehaus.plexus.languages.java.version.JavaVersion;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.slf4j.Logger;
 
 import static java.util.Arrays.asList;
 import static java.util.Collections.emptyList;
 import static java.util.Collections.singleton;
 import static java.util.Collections.singletonList;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 public class ModulePathJpmsArgumentsTest {
@@ -136,6 +146,46 @@ public class ModulePathJpmsArgumentsTest {
     }
 
     @Test
+    public void shouldResolveModulePathForJavaVersionRunningTests() throws IOException {
+        LocationManager locationManager = mock(LocationManager.class);
+        ResolvePathsResult<String> result = resolved(new LinkedHashMap<>(), "classes");
+        when(locationManager.<String>resolvePaths(any())).thenReturn(result);
+        Classpath testClasspath = new Classpath(asList("classes", "dep.jar"));
+
+        ModulePathJpmsArguments.forMainModule(
+                locationManager,
+                testClasspath,
+                newModule("app").build(),
+                "jdk-10",
+                new BigDecimal("10"),
+                singletonList("app"),
+                new PluginConsoleLogger(mock(Logger.class)));
+
+        assertThat(resolvePathsRequest(locationManager).getTargetRelease().getMajorVersion())
+                .isEqualTo(10);
+    }
+
+    @Test
+    public void shouldKeepMavenJavaVersionForUnknownJavaVersion() throws IOException {
+        LocationManager locationManager = mock(LocationManager.class);
+        ResolvePathsResult<String> result = resolved(new LinkedHashMap<>(), "classes");
+        when(locationManager.<String>resolvePaths(any())).thenReturn(result);
+        Classpath testClasspath = new Classpath(asList("classes", "dep.jar"));
+
+        ModulePathJpmsArguments.forMainModule(
+                locationManager,
+                testClasspath,
+                newModule("app").build(),
+                "jdk",
+                null,
+                singletonList("app"),
+                new PluginConsoleLogger(mock(Logger.class)));
+
+        assertThat(resolvePathsRequest(locationManager).getTargetRelease())
+                .isEqualTo(JavaVersion.JAVA_SPECIFICATION_VERSION);
+    }
+
+    @Test
     public void shouldPutEverythingOnModulePathForTestModule() {
         Classpath testClasspath = new Classpath(asList("test-classes", "classes", "junit.jar"));
 
@@ -175,6 +225,13 @@ public class ModulePathJpmsArgumentsTest {
 
     private static HashSet<String> friends() {
         return new HashSet<>(asList("org.junit.jupiter.engine", "org.junit.platform.launcher"));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static ResolvePathsRequest<String> resolvePathsRequest(LocationManager locationManager) throws IOException {
+        ArgumentCaptor<ResolvePathsRequest<String>> request = ArgumentCaptor.forClass(ResolvePathsRequest.class);
+        verify(locationManager).resolvePaths(request.capture());
+        return request.getValue();
     }
 
     private static ResolvePathsResult<String> resolved(

@@ -19,6 +19,7 @@
 package org.apache.maven.plugin.surefire;
 
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
@@ -36,6 +37,7 @@ import org.codehaus.plexus.languages.java.jpms.JavaModuleDescriptor.JavaExports;
 import org.codehaus.plexus.languages.java.jpms.LocationManager;
 import org.codehaus.plexus.languages.java.jpms.ResolvePathsRequest;
 import org.codehaus.plexus.languages.java.jpms.ResolvePathsResult;
+import org.codehaus.plexus.languages.java.version.JavaVersion;
 
 import static java.util.Collections.emptyList;
 import static org.apache.maven.surefire.booter.Classpath.emptyClasspath;
@@ -88,6 +90,7 @@ final class ModulePathJpmsArguments {
      * @param testClasspath the whole test class path
      * @param mainModule the main module, which also holds the test classes
      * @param javaHome the JDK running the tests
+     * @param javaVersion the Java version of the JDK running the tests, or {@code null} if it is unknown
      * @param testPackages the packages of the test classes
      * @param logger logs the path elements that could not be read
      * @return the class path, the module path and the arguments letting both sides reach each other
@@ -98,6 +101,7 @@ final class ModulePathJpmsArguments {
             Classpath testClasspath,
             JavaModuleDescriptor mainModule,
             String javaHome,
+            BigDecimal javaVersion,
             Collection<String> testPackages,
             PluginConsoleLogger logger)
             throws IOException {
@@ -106,6 +110,10 @@ final class ModulePathJpmsArguments {
                 .setJdkHome(javaHome)
                 .setIncludeStatic(true)
                 .setModuleDescriptor(mainModule);
+        if (javaVersion != null) {
+            // multi-release jars are read for the Java version of the Maven JVM unless told otherwise
+            req.setTargetRelease(JavaVersion.parse(javaVersion.toPlainString()));
+        }
 
         ResolvePathsResult<String> result = locationManager.resolvePaths(req);
         for (Entry<String, Exception> entry : result.getPathExceptions().entrySet()) {
