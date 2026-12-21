@@ -325,6 +325,38 @@ public class RunListenerAdapterTest {
     }
 
     @Test
+    public void containerNamedLikeTheUniqueIdOfATestGetsItsOwnRunId() {
+        EngineDescriptor engine = newEngineDescriptor();
+        TestDescriptor testClass = newOuterClassDescriptor(engine);
+        TestDescriptor test = newResourceTest(testClass, "cases.json");
+        // a dynamic container with a classpath: source goes by its display name, which can be anything
+        TestDescriptor container =
+                new AbstractTestDescriptor(
+                        testClass.getUniqueId().append("dynamic-container", "#1"),
+                        test.getUniqueId().toString(),
+                        ClasspathResourceSource.from("cases")) {
+                    @Override
+                    public Type getType() {
+                        return CONTAINER;
+                    }
+                };
+        testClass.addChild(container);
+        adapter.testPlanExecutionStarted(TestPlan.from(false, singleton(engine), CONFIG_PARAMS, OUTPUT_DIRECTORY));
+
+        adapter.executionStarted(TestIdentifier.from(test));
+        adapter.executionFinished(TestIdentifier.from(test), failed(new AssertionError()));
+        adapter.executionFinished(TestIdentifier.from(container), failed(new RuntimeException()));
+
+        ArgumentCaptor<ReportEntry> failure = ArgumentCaptor.forClass(ReportEntry.class);
+        verify(listener).testFailed(failure.capture());
+        ArgumentCaptor<ReportEntry> error = ArgumentCaptor.forClass(ReportEntry.class);
+        verify(listener).testError(error.capture());
+        assertThat(error.getValue().getName()).isEqualTo(test.getUniqueId().toString());
+        assertThat(error.getValue().getTestRunId())
+                .isNotEqualTo(failure.getValue().getTestRunId());
+    }
+
+    @Test
     public void testIdentifierWithClassSourceHasTestName() {
         EngineDescriptor engine = newEngineDescriptor();
         TestDescriptor testClass = newClassDescriptor();

@@ -21,9 +21,13 @@ package org.apache.maven.plugin.surefire.report;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
+import org.apache.maven.plugin.surefire.log.api.ConsoleLogger;
+import org.apache.maven.plugin.surefire.report.DefaultReporterFactory.TestResultType;
 import org.apache.maven.plugin.surefire.runorder.StatisticsReporter;
 import org.apache.maven.surefire.api.report.SimpleReportEntry;
 import org.apache.maven.surefire.api.report.TestOutputReportEntry;
@@ -33,12 +37,21 @@ import org.apache.maven.surefire.extensions.StatelessTestsetInfoFileReportEventL
 import org.junit.jupiter.api.Test;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
+import static org.apache.maven.plugin.surefire.report.DefaultReporterFactory.getTestResultType;
+import static org.apache.maven.plugin.surefire.report.ReportEntryType.ERROR;
+import static org.apache.maven.plugin.surefire.report.ReportEntryType.FAILURE;
+import static org.apache.maven.plugin.surefire.report.ReportEntryType.SUCCESS;
 import static org.apache.maven.surefire.api.report.RunMode.NORMAL_RUN;
 import static org.apache.maven.surefire.api.util.internal.StringUtils.NL;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /**
  * Tests which test gets which output in {@link TestSetRunListener}.
@@ -48,6 +61,10 @@ class TestSetRunListenerTest {
     private final Map<String, String> stdOutPerTest = new HashMap<>();
 
     private final Map<String, String> stdErrPerTest = new HashMap<>();
+
+    private final ConsoleLogger logger = mock(ConsoleLogger.class);
+
+    private final StatisticsReporter statisticsReporter = mock(StatisticsReporter.class);
 
     private TestSetRunListener listener = newListener(mock(StatelessTestsetInfoFileReportEventListener.class));
 
@@ -250,10 +267,135 @@ class TestSetRunListenerTest {
         assertThat(stdOutPerTest).containsEntry("a", "before" + NL);
     }
 
+    @Test
+    void duplicateResultDoesNotTurnAFailureIntoAFlake() {
+        SimpleReportEntry classA = entry(1L << 32, "pkg.ATest", null);
+        SimpleReportEntry testA = entry((1L << 32) | 1, "pkg.ATest", "a");
+
+        listener.testSetStarting(classA);
+        listener.testStarting(testA);
+        listener.testFailed(testA);
+        // a second result for the same execution, like a duplicate event from the fork
+        listener.testSucceeded(testA);
+        listener.testSetCompleted(classA);
+
+        assertThat(resultTypes()).containsExactly(FAILURE);
+        assertThat(getTestResultType(resultTypes(), 1)).isEqualTo(TestResultType.FAILURE);
+        verify(statisticsReporter, never()).testSucceeded(any());
+        verify(logger).warning(anyString());
+    }
+
+    @Test
+    void duplicateResultLeavesTheClassOutputAlone() {
+        SimpleReportEntry classA = entry(1L << 32, "pkg.ATest", null);
+        SimpleReportEntry testA = entry((1L << 32) | 1, "pkg.ATest", "a");
+        SimpleReportEntry testB = entry((1L << 32) | 2, "pkg.ATest", "b");
+
+        listener.testSetStarting(classA);
+        listener.testStarting(testA);
+        listener.testError(testA);
+        out(classA, "before-b");
+        // duplicates of any kind must not take what the class printed for its next test
+        listener.testError(testA);
+        listener.testSkipped(testA);
+        listener.testStarting(testB);
+        out(testB, "b");
+        listener.testSucceeded(testB);
+        listener.testSetCompleted(classA);
+
+        assertThat(resultTypes()).containsExactly(ERROR, SUCCESS);
+        assertThat(stdOutPerTest).containsEntry("b", "before-b" + NL + "b" + NL);
+        verify(logger, times(2)).warning(anyString());
+    }
+
+    @Test
+    void rerunOfAFailedTestKeepsBothResults() {
+        SimpleReportEntry classA = entry(1L << 32, "pkg.ATest", null);
+        SimpleReportEntry testA = entry((1L << 32) | 1, "pkg.ATest", "a");
+
+        listener.testSetStarting(classA);
+        listener.testStarting(testA);
+        listener.testFailed(testA);
+        listener.testSetCompleted(classA);
+        // the rerun reports the failed test under the same run id
+        listener.testSetStarting(classA);
+        listener.testStarting(testA);
+        listener.testSucceeded(testA);
+        listener.testSetCompleted(classA);
+
+        assertThat(resultTypes()).containsExactly(FAILURE, SUCCESS);
+        assertThat(getTestResultType(resultTypes(), 1)).isEqualTo(TestResultType.FLAKE);
+        verify(logger, never()).warning(anyString());
+    }
+
+    @Test
+    void rerunStartingBeforeTheClassCompletesKeepsBothResults() {
+        SimpleReportEntry classA = entry(1L << 32, "pkg.ATest", null);
+        SimpleReportEntry testA = entry((1L << 32) | 1, "pkg.ATest", "a");
+
+        listener.testSetStarting(classA);
+        listener.testStarting(testA);
+        listener.testFailed(testA);
+        // the test starts again under the same run id while its class is still running
+        listener.testStarting(testA);
+        listener.testSucceeded(testA);
+        listener.testSetCompleted(classA);
+
+        assertThat(resultTypes()).containsExactly(FAILURE, SUCCESS);
+        assertThat(getTestResultType(resultTypes(), 1)).isEqualTo(TestResultType.FLAKE);
+        verify(logger, never()).warning(anyString());
+    }
+
+    @Test
+    void resultAfterTheClassCompletedIsKept() {
+        SimpleReportEntry classA = entry(1L << 32, "pkg.ATest", null);
+        SimpleReportEntry testA = entry((1L << 32) | 1, "pkg.ATest", "a");
+
+        listener.testSetStarting(classA);
+        listener.testStarting(testA);
+        listener.testFailed(testA);
+        listener.testSetCompleted(classA);
+        // the class forgot the test when it completed, so a late result without a new start counts again
+        listener.testSucceeded(testA);
+
+        verify(statisticsReporter).testSucceeded(testA);
+        verify(logger, never()).warning(anyString());
+    }
+
+    @Test
+    void anotherTestWithTheSameRunIdKeepsItsResult() {
+        SimpleReportEntry classA = entry(1L << 32, "pkg.ATest", null);
+        SimpleReportEntry testA = entry((1L << 32) | 1, "pkg.ATest", "a");
+        // a container reported under its own name can be given the same run id as a test
+        SimpleReportEntry container =
+                entry((1L << 32) | 1, "pkg.ATest", "[engine:junit-jupiter]/[class:pkg.ATest]/[method:a()]");
+        SimpleReportEntry testB = entry((1L << 32) | 2, "pkg.ATest", "b");
+
+        listener.testSetStarting(classA);
+        listener.testStarting(testA);
+        listener.testFailed(testA);
+        out(classA, "container");
+        listener.testError(container);
+        listener.testStarting(testB);
+        out(testB, "b");
+        listener.testSucceeded(testB);
+        listener.testSetCompleted(classA);
+
+        assertThat(resultTypes()).containsExactly(FAILURE, ERROR, SUCCESS);
+        assertThat(stdOutPerTest)
+                .containsEntry(container.getName(), "container" + NL)
+                .containsEntry("b", "b" + NL);
+        verify(statisticsReporter).testError(container);
+        verify(logger, never()).warning(anyString());
+    }
+
     private TestSetRunListener newListener(
             StatelessTestsetInfoFileReportEventListener<WrappedReportEntry, TestSetStats> fileReporter) {
+        StatelessTestsetInfoConsoleReportEventListener<WrappedReportEntry, TestSetStats> consoleReporter =
+                mock(StatelessTestsetInfoConsoleReportEventListener.class);
+        when(consoleReporter.getConsoleLogger()).thenReturn(logger);
         return new TestSetRunListener(
-                mock(StatelessTestsetInfoConsoleReportEventListener.class),
+                consoleReporter,
                 fileReporter,
                 (testSet, stats) -> {
                     for (WrappedReportEntry test : stats.getReportEntries()) {
@@ -262,12 +404,18 @@ class TestSetRunListenerTest {
                     }
                 },
                 mock(ConsoleOutputReportEventListener.class),
-                mock(StatisticsReporter.class),
+                statisticsReporter,
                 false,
                 false,
                 false,
                 new Object(),
                 true);
+    }
+
+    private List<ReportEntryType> resultTypes() {
+        List<ReportEntryType> types = new ArrayList<>();
+        listener.getTestMethodStats().forEach(stats -> types.add(stats.getResultType()));
+        return types;
     }
 
     private void out(SimpleReportEntry test, String line) {
