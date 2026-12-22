@@ -99,6 +99,7 @@
     <resolverVersion>1.9.27</resolverVersion>
     <commonsLang3Version>3.22.0</commonsLang3Version>
     <commonsCompress>1.28.0</commonsCompress>
+    <commonsCodecVersion>1.23.0</commonsCodecVersion>
     <commonsIoVersion>2.22.0</commonsIoVersion>
     <plexus-java-version>1.7.1</plexus-java-version>
     <!-- Do not upgrade, leads to test failures, MSHARED-1014 -->
@@ -142,6 +143,12 @@
         <groupId>org.apache.commons</groupId>
         <artifactId>commons-compress</artifactId>
         <version>${commonsCompress}</version>
+      </dependency>
+      <!-- commons-compress brings 1.19.0, affected by CVE-2026-119078, and surefire-shared-utils shades it -->
+      <dependency>
+        <groupId>commons-codec</groupId>
+        <artifactId>commons-codec</artifactId>
+        <version>${commonsCodecVersion}</version>
       </dependency>
       <dependency>
         <groupId>org.apache.commons</groupId>
