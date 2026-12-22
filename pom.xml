@@ -233,6 +233,13 @@
         <groupId>org.codehaus.plexus</groupId>
         <artifactId>plexus-java</artifactId>
         <version>${plexus-java-version}</version>
+        <exclusions>
+          <!-- only needed to read module-info.java sources; Surefire reads compiled descriptors -->
+          <exclusion>
+            <groupId>com.github.javaparser</groupId>
+            <artifactId>javaparser-core</artifactId>
+          </exclusion>
+        </exclusions>
       </dependency>
       <dependency>
         <groupId>org.mockito</groupId>
