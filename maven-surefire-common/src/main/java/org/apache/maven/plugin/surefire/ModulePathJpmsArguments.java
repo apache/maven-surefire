@@ -21,9 +21,11 @@ package org.apache.maven.plugin.surefire;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
+import java.util.Objects;
 import java.util.Set;
 import java.util.SortedSet;
 import java.util.TreeSet;
@@ -38,6 +40,8 @@ import org.codehaus.plexus.languages.java.jpms.ResolvePathsRequest;
 import org.codehaus.plexus.languages.java.jpms.ResolvePathsResult;
 
 import static java.util.Collections.emptyList;
+import static java.util.stream.Collectors.toList;
+import static java.util.stream.Collectors.toSet;
 import static org.apache.maven.surefire.booter.Classpath.emptyClasspath;
 
 /**
@@ -108,13 +112,28 @@ final class ModulePathJpmsArguments {
                 .setModuleDescriptor(mainModule);
 
         ResolvePathsResult<String> result = locationManager.resolvePaths(req);
+        Map<String, JavaModuleDescriptor> descriptors = result.getPathElements();
+        Set<String> moduleNames = result.getModulepathElements().keySet().stream()
+                .map(descriptors::get)
+                .filter(Objects::nonNull)
+                .map(JavaModuleDescriptor::name)
+                .collect(toSet());
+        Set<String> classpathElements = new HashSet<>(result.getClasspathElements());
         for (Entry<String, Exception> entry : result.getPathExceptions().entrySet()) {
-            // Probably JDK version < 9. Other known causes: passing a non-jar or a corrupted jar.
-            logger.warning("Exception for '" + entry.getKey() + "'.", entry.getValue());
+            String path = entry.getKey();
+            JavaModuleDescriptor descriptor = descriptors.get(path);
+            if (descriptor != null && moduleNames.contains(descriptor.name())) {
+                // The first JAR stays on the module path. Other JARs may contain test support classes.
+                classpathElements.add(path);
+            } else {
+                logger.warning("Exception for '" + path + "'.", entry.getValue());
+            }
         }
 
         return new Layout(
-                new Classpath(result.getClasspathElements()),
+                new Classpath(testClasspath.getClassPath().stream()
+                        .filter(classpathElements::contains)
+                        .collect(toList())),
                 new Classpath(result.getModulepathElements().keySet()),
                 of(result, mainModule.name(), testPackages));
     }
