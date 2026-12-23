@@ -33,6 +33,7 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 /**
  * Test Surefire-570 Multiple report directories
@@ -44,6 +45,8 @@ public class Surefire260TestWithIdenticalNamesIT extends SurefireJUnit4Integrati
 
     @Test
     public void testWithIdenticalNames() throws IOException {
+        // rc-7 drops testFailureIgnore from the report's forked test run, fixed in the next RC
+        assumeFalse("4.0.0-rc-7".equals(System.getProperty("maven.version")), "broken on Maven 4.0.0-rc-7");
         OutputValidator validator = unpack("surefire-260-testWithIdenticalNames")
                 .failNever()
                 .addSurefireReportGoal()

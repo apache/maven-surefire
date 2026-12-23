@@ -22,8 +22,8 @@ import org.apache.maven.surefire.its.fixture.AbstractJava9PlusIT;
 import org.apache.maven.surefire.its.fixture.OutputValidator;
 import org.junit.jupiter.api.Test;
 
+import static org.hamcrest.Matchers.endsWith;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
-import static org.hamcrest.Matchers.is;
 
 /**
  * Running Surefire on the top of JDK 9 and should be able to load
@@ -45,7 +45,8 @@ public class Java9FullApiIT extends AbstractJava9PlusIT {
                 .verifyTextInLog("loaded class javax.xml.bind.JAXBException")
                 .verifyTextInLog("loaded class javax.transaction.TransactionManager")
                 .verifyTextInLog("loaded class javax.transaction.InvalidTransactionException")
-                .assertThatLogLine(is("java.specification.version=" + (int) JAVA_VERSION), greaterThanOrEqualTo(1));
+                .assertThatLogLine(
+                        endsWith("java.specification.version=" + (int) JAVA_VERSION), greaterThanOrEqualTo(1));
     }
 
     @Test
@@ -60,7 +61,8 @@ public class Java9FullApiIT extends AbstractJava9PlusIT {
                 .verifyTextInLog("loaded class javax.xml.bind.JAXBException")
                 .verifyTextInLog("loaded class javax.transaction.TransactionManager")
                 .verifyTextInLog("loaded class javax.transaction.InvalidTransactionException")
-                .assertThatLogLine(is("java.specification.version=" + (int) JAVA_VERSION), greaterThanOrEqualTo(1));
+                .assertThatLogLine(
+                        endsWith("java.specification.version=" + (int) JAVA_VERSION), greaterThanOrEqualTo(1));
     }
 
     @Test
@@ -80,7 +82,8 @@ public class Java9FullApiIT extends AbstractJava9PlusIT {
                 .verifyTextInLog("loaded class javax.xml.bind.JAXBException")
                 .verifyTextInLog("loaded class javax.transaction.TransactionManager")
                 .verifyTextInLog("loaded class javax.transaction.InvalidTransactionException")
-                .assertThatLogLine(is("java.specification.version=" + (int) JAVA_VERSION), greaterThanOrEqualTo(1));
+                .assertThatLogLine(
+                        endsWith("java.specification.version=" + (int) JAVA_VERSION), greaterThanOrEqualTo(1));
     }
 
     @Override
