@@ -89,7 +89,9 @@ Using parameter `forkedProcessTimeoutInSeconds` forked JVMs are killed separatel
 
 `There was a timeout in the fork`
 
-Since version 3.7.0 the timeout also covers the start of the forked JVM. Until the fork starts its first test class, the time counts from the launch of the JVM; from then on it counts from the start of that test class, as before. So a fork that hangs before any test runs (in test discovery, a `LauncherSessionListener` or static initialization) is killed too, and a test engine that never reports a test class to Surefire is now timed as well. If the tests run on another JDK than Maven, the short fork that lists the test classes is covered too, and the build fails if it times out. Builds whose forks are slow to start may need a higher timeout. A fork started with a debugger (`debugForkedProcess`, or `-agentlib:jdwp` in `argLine`) is only timed from its first test class, because it may wait for the IDE to attach.
+Since version 3.7.0 the timeout also covers the start of the forked JVM. Until the fork starts its first test class, the time counts from the launch of the JVM; from then on it counts from the start of that test class, as before. So a fork that hangs before any test runs (in test discovery, a `LauncherSessionListener` or static initialization) is killed too, and a test engine that never reports a test class to Surefire is now timed as well. Builds whose forks are slow to start may need a higher timeout.
+
+If the tests run on another JDK than Maven, the short fork that lists the test classes is covered too, and the build fails if it times out. A fork started with a debugger (`debugForkedProcess`, or a JDWP agent in `argLine`, `JAVA_TOOL_OPTIONS` or `JDK_JAVA_OPTIONS`) is only timed from its first test class, because it may wait for the IDE to attach.
 
 Crashed forked JVM caused listing the crashed test(s)
 -----------------------------------------------------

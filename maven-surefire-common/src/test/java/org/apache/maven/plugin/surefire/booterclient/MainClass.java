@@ -25,6 +25,14 @@ import java.io.IOException;
  */
 public class MainClass {
     public static void main(String... args) throws IOException {
+        if ("slow-bye".equals(args[0])) {
+            // starts slowly, like a fork waiting for a debugger, then ends normally
+            try {
+                Thread.sleep(2000L);
+            } catch (InterruptedException e) {
+                System.exit(1);
+            }
+        }
         if ("fail".equals(args[0])) {
             System.exit(1);
         } else if ("hang".equals(args[0])) {
@@ -38,14 +46,6 @@ public class MainClass {
             }
             System.exit(1);
         } else {
-            if ("slow-bye".equals(args[0])) {
-                // starts slowly, like a fork waiting for a debugger, then ends normally
-                try {
-                    Thread.sleep(2000L);
-                } catch (InterruptedException e) {
-                    System.exit(1);
-                }
-            }
             System.out.println(":maven-surefire-event:\u0003:bye:");
             String byeAck = ":maven-surefire-command:\u0007:bye-ack:";
             byte[] cmd = new byte[byeAck.length()];

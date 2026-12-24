@@ -389,55 +389,45 @@ public class ForkStarterTest {
 
     @Test
     public void forkThatHangsBeforeFirstTestSetIsKilledAfterTimeout() throws Exception {
-        ProviderConfiguration providerConfiguration = mock(ProviderConfiguration.class);
-        when(providerConfiguration.getReporterConfiguration()).thenReturn(new ReporterConfiguration(tmp, true));
-        when(providerConfiguration.getShutdown()).thenReturn(Shutdown.EXIT);
+        // the fork never reports a test set, so only a timeout that starts at its launch ends it
+        assertForkTimesOut("-jar surefirebooter.jar hang", true);
+    }
 
-        StartupConfiguration startupConfiguration = mock(StartupConfiguration.class);
-        when(startupConfiguration.getClasspathConfiguration()).thenReturn(new ClasspathConfig());
-        when(startupConfiguration.getClassLoaderConfiguration()).thenReturn(new ClassLoaderConfiguration(false, false));
-        when(startupConfiguration.getProviderClassName()).thenReturn(MainClass.class.getName());
+    @Test
+    public void testListingForkThatTimesOutFailsInsteadOfRunningNoTests() throws Exception {
+        ForkStarter forkStarter = timedForkStarter("-jar surefirebooter.jar hang");
 
-        ForkConfiguration forkConfiguration = mock(ForkConfiguration.class);
-        when(forkConfiguration.getWorkingDirectory()).thenReturn(tmp);
-        when(forkConfiguration.getTempDirectory()).thenReturn(tmp);
-        when(forkConfiguration.getPluginPlatform()).thenReturn(new Platform());
-        Commandline cli = new Commandline();
-        cli.setWorkingDirectory(tmp);
-        cli.setExecutable(System.getProperty("java.home") + "/bin/java");
-        cli.createArg().setLine("-jar");
-        cli.createArg().setLine("surefirebooter.jar");
-        cli.createArg().setLine("hang");
-        when(forkConfiguration.createCommandLine(eq(startupConfiguration), eq(1), eq(tmp)))
-                .thenReturn(cli);
+        // the test-listing fork hangs and is killed, so it never lists any test class
+        SurefireBooterForkException e = assertTimeoutPreemptively(
+                Duration.ofSeconds(30L),
+                () -> assertThrows(
+                        SurefireBooterForkException.class,
+                        () -> invokeMethod(
+                                forkStarter,
+                                "discoverTestClassNames",
+                                new Class<?>[] {SurefireProperties.class},
+                                new SurefireProperties())));
 
-        StartupReportConfiguration startupReportConfiguration = new StartupReportConfiguration(
-                true,
-                true,
-                null,
-                false,
-                tmp,
-                true,
-                "",
-                null,
-                false,
-                0,
-                null,
-                null,
-                true,
-                true,
-                true,
-                false,
-                new SurefireStatelessReporter(true, "3"),
-                new SurefireConsoleOutputReporter(),
-                new SurefireStatelessTestsetInfoReporter(),
-                new ReporterFactoryOptions());
-        ConsoleLogger logger = mock(ConsoleLogger.class);
-        // forkedProcessTimeoutInSeconds = 1
-        ForkStarter forkStarter = new ForkStarter(
-                providerConfiguration, startupConfiguration, forkConfiguration, 1, startupReportConfiguration, logger);
-        DefaultReporterFactory reporterFactory = new DefaultReporterFactory(startupReportConfiguration, logger, 1);
+        assertThat(e).hasMessageContaining("forkedProcessTimeoutInSeconds");
+    }
 
+    @Test
+    public void forkWaitingForDebuggerIsNotTimedOutBeforeFirstTestSet() throws Exception {
+        // suspend=n so nothing has to attach, on an ephemeral loopback port. slow-bye takes longer than the
+        // timeout before it says goodbye, like a fork waiting for the IDE
+        assertForkTimesOut(
+                "-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=127.0.0.1:0"
+                        + " -jar surefirebooter.jar slow-bye",
+                false);
+    }
+
+    /**
+     * Runs one fork of {@link MainClass} with a one second timeout and checks whether it timed out.
+     */
+    private static void assertForkTimesOut(String arguments, boolean timesOut) throws Exception {
+        ForkStarter forkStarter = timedForkStarter(arguments);
+        DefaultReporterFactory reporterFactory =
+                new DefaultReporterFactory(newStartupReportConfiguration(), mock(ConsoleLogger.class), 1);
         Class<?>[] types = {
             Object.class,
             PropertiesWrapper.class,
@@ -451,7 +441,6 @@ public class ForkStarterTest {
         TestLessInputStream testLessInputStream = new TestLessInputStreamBuilder().build();
         ForkClient forkClient = new ForkClient(reporterFactory, testLessInputStream, 1);
         try {
-            // the fork never reports a test set, so only a timeout that starts at its launch ends it
             RunResult runResult = assertTimeoutPreemptively(
                     Duration.ofSeconds(30L),
                     () -> invokeMethod(
@@ -467,15 +456,17 @@ public class ForkStarterTest {
                             new LegacyForkNodeFactory(),
                             true));
 
-            assertThat(forkClient.hadTimeout()).isTrue();
-            assertThat(runResult.isTimeout()).isTrue();
+            assertThat(forkClient.hadTimeout()).isEqualTo(timesOut);
+            assertThat(runResult.isTimeout()).isEqualTo(timesOut);
         } finally {
             testLessInputStream.close();
         }
     }
 
-    @Test
-    public void testListingForkThatTimesOutFailsInsteadOfRunningNoTests() throws Exception {
+    /**
+     * A ForkStarter with forkedProcessTimeoutInSeconds = 1 whose forks run java with the given arguments.
+     */
+    private static ForkStarter timedForkStarter(String arguments) throws Exception {
         ProviderConfiguration providerConfiguration = mock(ProviderConfiguration.class);
         when(providerConfiguration.getReporterConfiguration()).thenReturn(new ReporterConfiguration(tmp, true));
         when(providerConfiguration.getShutdown()).thenReturn(Shutdown.EXIT);
@@ -494,110 +485,51 @@ public class ForkStarterTest {
         Commandline cli = new Commandline();
         cli.setWorkingDirectory(tmp);
         cli.setExecutable(System.getProperty("java.home") + "/bin/java");
-        cli.createArg().setLine("-jar");
-        cli.createArg().setLine("surefirebooter.jar");
-        cli.createArg().setLine("hang");
+        cli.createArg().setLine(arguments);
         when(forkConfiguration.createCommandLine(eq(startupConfiguration), anyInt(), eq(tmp)))
                 .thenReturn(cli);
 
-        ConsoleLogger logger = mock(ConsoleLogger.class);
-        // forkedProcessTimeoutInSeconds = 1
-        ForkStarter forkStarter = new ForkStarter(
+        return new ForkStarter(
                 providerConfiguration,
                 startupConfiguration,
                 forkConfiguration,
                 1,
                 newStartupReportConfiguration(),
-                logger);
-
-        // the test-listing fork hangs and is killed, so it never lists any test class
-        SurefireBooterForkException e = assertTimeoutPreemptively(
-                Duration.ofSeconds(30L),
-                () -> assertThrows(
-                        SurefireBooterForkException.class,
-                        () -> invokeMethod(
-                                forkStarter,
-                                "discoverTestClassNames",
-                                new Class<?>[] {SurefireProperties.class},
-                                new SurefireProperties())));
-
-        assertThat(e).hasMessageContaining("forkedProcessTimeoutInSeconds");
+                mock(ConsoleLogger.class));
     }
 
     @Test
-    public void forkWaitingForDebuggerIsNotTimedOutBeforeFirstTestSet() throws Exception {
-        ProviderConfiguration providerConfiguration = mock(ProviderConfiguration.class);
-        when(providerConfiguration.getReporterConfiguration()).thenReturn(new ReporterConfiguration(tmp, true));
-        when(providerConfiguration.getShutdown()).thenReturn(Shutdown.EXIT);
-
-        StartupConfiguration startupConfiguration = mock(StartupConfiguration.class);
-        when(startupConfiguration.getClasspathConfiguration()).thenReturn(new ClasspathConfig());
-        when(startupConfiguration.getClassLoaderConfiguration()).thenReturn(new ClassLoaderConfiguration(false, false));
-        when(startupConfiguration.getProviderClassName()).thenReturn(MainClass.class.getName());
-
-        ForkConfiguration forkConfiguration = mock(ForkConfiguration.class);
-        when(forkConfiguration.getWorkingDirectory()).thenReturn(tmp);
-        when(forkConfiguration.getTempDirectory()).thenReturn(tmp);
-        when(forkConfiguration.getPluginPlatform()).thenReturn(new Platform());
-        Commandline cli = new Commandline();
-        cli.setWorkingDirectory(tmp);
-        cli.setExecutable(System.getProperty("java.home") + "/bin/java");
-        // suspend=n, so nothing has to attach, and an ephemeral port on the loopback interface
-        cli.createArg().setLine("-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=127.0.0.1:0");
-        cli.createArg().setLine("-jar");
-        cli.createArg().setLine("surefirebooter.jar");
-        // takes longer than the timeout before it says goodbye, like a fork waiting for the IDE
-        cli.createArg().setLine("slow-bye");
-        when(forkConfiguration.createCommandLine(eq(startupConfiguration), eq(1), eq(tmp)))
-                .thenReturn(cli);
-
-        StartupReportConfiguration startupReportConfiguration = newStartupReportConfiguration();
-        ConsoleLogger logger = mock(ConsoleLogger.class);
-        // forkedProcessTimeoutInSeconds = 1
-        ForkStarter forkStarter = new ForkStarter(
-                providerConfiguration, startupConfiguration, forkConfiguration, 1, startupReportConfiguration, logger);
-        DefaultReporterFactory reporterFactory = new DefaultReporterFactory(startupReportConfiguration, logger, 1);
-
-        Class<?>[] types = {
-            Object.class,
-            PropertiesWrapper.class,
-            ForkClient.class,
-            SurefireProperties.class,
-            int.class,
-            AbstractCommandReader.class,
-            ForkNodeFactory.class,
-            boolean.class
-        };
-        TestLessInputStream testLessInputStream = new TestLessInputStreamBuilder().build();
-        ForkClient forkClient = new ForkClient(reporterFactory, testLessInputStream, 1);
-        try {
-            RunResult runResult = assertTimeoutPreemptively(
-                    Duration.ofSeconds(30L),
-                    () -> invokeMethod(
-                            forkStarter,
-                            "fork",
-                            types,
-                            null,
-                            new PropertiesWrapper(Collections.<String, String>emptyMap()),
-                            forkClient,
-                            new SurefireProperties(),
-                            1,
-                            testLessInputStream,
-                            new LegacyForkNodeFactory(),
-                            true));
-
-            assertThat(forkClient.hadTimeout()).isFalse();
-            assertThat(runResult.isTimeout()).isFalse();
-        } finally {
-            testLessInputStream.close();
-        }
-    }
-
-    @Test
-    public void detectsForkStartedWithDebugger() {
-        Commandline cli = new Commandline();
+    public void detectsForkStartedWithDebugger() throws IOException {
+        // drop the variables this JVM may have inherited, they would make the plain fork look debugged
+        String[] debugVariables = {"JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS"};
+        Commandline cli = new Commandline(debugVariables);
         cli.createArg().setLine("-Xmx512m -jar surefirebooter.jar");
         assertThat(ForkStarter.waitsForDebugger(cli)).isFalse();
+
+        Commandline xrunjdwp = new Commandline(debugVariables);
+        xrunjdwp.createArg().setLine("-Xrunjdwp:transport=dt_socket,server=y,suspend=y,address=5005");
+        assertThat(ForkStarter.waitsForDebugger(xrunjdwp)).isTrue();
+
+        Commandline toolOptions = new Commandline();
+        toolOptions.addEnvironment("JAVA_TOOL_OPTIONS", "-agentlib:jdwp=transport=dt_socket,server=y,suspend=y");
+        assertThat(ForkStarter.waitsForDebugger(toolOptions)).isTrue();
+
+        File argFile = new File(tmp, "debug-args.txt");
+        Files.write(argFile.toPath(), asList("-Xmx512m", "-agentlib:jdwp=transport=dt_socket,suspend=y"), UTF_8);
+        Commandline argFileCli = new Commandline(debugVariables);
+        argFileCli.setWorkingDirectory(tmp);
+        argFileCli.createArg().setValue("@" + argFile.getName());
+        assertThat(ForkStarter.waitsForDebugger(argFileCli)).isTrue();
+
+        // surefire's own argfile isn't read
+        Commandline ownArgFile = new Commandline(debugVariables);
+        ownArgFile.addTempFile(argFile.getAbsoluteFile());
+        ownArgFile.createArg().setValue("@" + argFile.getAbsolutePath());
+        assertThat(ForkStarter.waitsForDebugger(ownArgFile)).isFalse();
+
+        Commandline missingArgFile = new Commandline(debugVariables);
+        missingArgFile.createArg().setValue("@" + new File(tmp, "missing.txt").getAbsolutePath());
+        assertThat(ForkStarter.waitsForDebugger(missingArgFile)).isFalse();
 
         Commandline jdwp = new Commandline();
         jdwp.createArg().setLine("-agentlib:jdwp=transport=dt_socket,server=y,suspend=y,address=localhost:5005");

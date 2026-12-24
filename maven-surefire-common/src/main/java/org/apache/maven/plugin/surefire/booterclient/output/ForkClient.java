@@ -82,18 +82,12 @@ public final class ForkClient implements EventHandler<Event> {
     private final AtomicLong testSetStartedAt = new AtomicLong(START_TIME_ZERO);
 
     /**
-     * <em>forkStartedAt</em> is set to non-zero after the forked process has been launched, see {@link #forkStarted}.
-     * The timeout counts from it until the fork reports its first test set.
+     * When the forked process was launched, see {@link #forkStarted}.
      */
     private volatile long forkStartedAt = START_TIME_ZERO;
 
     /**
-     * Set once the KILL command has been sent to a timed-out fork, after the {@link #timeoutDetectedListener}.
-     */
-    private volatile boolean killSent;
-
-    /**
-     * When the fork timed out, then when it last got the KILL command again, see {@link #tryToTimeout}.
+     * When the KILL command was last sent to a timed-out fork, zero until the first one went out.
      */
     private volatile long killSentAt;
 
@@ -357,19 +351,18 @@ public final class ForkClient implements EventHandler<Event> {
                     && currentTimeMillis - clockStartedAt >= forkedProcessTimeoutInMillis) {
                 // fails if the first test set has started in the meantime, which restarts the clock
                 if (testSetStartedAt.compareAndSet(startedAt, START_TIME_NEGATIVE_TIMEOUT)) {
-                    killSentAt = currentTimeMillis;
                     try {
-                        executor.execute(this::timeout);
+                        executor.execute(() -> timeout(currentTimeMillis));
                     } catch (RejectedExecutionException e) {
                         // executor is shut down, so kill the fork right here
-                        timeout();
+                        timeout(currentTimeMillis);
                     }
                 }
             }
         }
     }
 
-    private void timeout() {
+    private void timeout(long detectedAt) {
         Runnable listener = timeoutDetectedListener;
         if (listener != null) {
             try {
@@ -379,7 +372,7 @@ public final class ForkClient implements EventHandler<Event> {
             }
         }
         notifiableTestStream.shutdown(KILL);
-        killSent = true;
+        killSentAt = detectedAt;
     }
 
     /**
@@ -388,7 +381,8 @@ public final class ForkClient implements EventHandler<Event> {
      * the {@link #timeoutDetectedListener} may still be taking a thread dump of the fork.
      */
     private void resendKill(long currentTimeMillis) {
-        if (killSent && !saidGoodBye && currentTimeMillis - killSentAt >= KILL_RESEND_MILLIS) {
+        long lastKill = killSentAt;
+        if (lastKill != 0L && !saidGoodBye && currentTimeMillis - lastKill >= KILL_RESEND_MILLIS) {
             killSentAt = currentTimeMillis;
             notifiableTestStream.shutdown(KILL);
         }

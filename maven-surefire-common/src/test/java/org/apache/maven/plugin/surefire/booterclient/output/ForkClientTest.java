@@ -1732,22 +1732,14 @@ public class ForkClientTest {
 
     @Test
     public void testSetStartingAfterTimeoutKeepsTheTimeout() {
-        DefaultReporterFactory factory = mock(DefaultReporterFactory.class);
-        when(factory.getReportsDirectory()).thenReturn(new File("."));
-        when(factory.createTestReportListener()).thenReturn(new MockReporter());
-        TestSetReportEntry reportEntry = mock(TestSetReportEntry.class);
-        when(reportEntry.getRunMode()).thenReturn(NORMAL_RUN);
-        when(reportEntry.getTestRunId()).thenReturn(1L);
-        when(reportEntry.getName()).thenReturn("my test");
-        when(reportEntry.getSourceName()).thenReturn("pkg.MyTest");
         NotifiableTestStream stream = mock(NotifiableTestStream.class);
-        ForkClient client = new ForkClient(factory, stream, 1);
+        ForkClient client = new ForkClient(mockReporterFactory(), stream, 1);
         long launchedAt = System.currentTimeMillis();
         client.forkStarted(launchedAt);
 
         client.tryToTimeout(launchedAt + 1000L, 1, Runnable::run);
         // the test set event was already on its way when the fork was killed
-        client.handleEvent(new TestsetStartingEvent(reportEntry));
+        client.handleEvent(new TestsetStartingEvent(mockTestSetEntry()));
         client.tryToTimeout(launchedAt + 2000L, 1, Runnable::run);
 
         verify(stream).shutdown(Shutdown.KILL);
@@ -1840,19 +1832,25 @@ public class ForkClientTest {
     }
 
     private static ForkClient startedForkClient(NotifiableTestStream stream, int forkNumber) {
+        ForkClient client = new ForkClient(mockReporterFactory(), stream, forkNumber);
+        client.handleEvent(new TestsetStartingEvent(mockTestSetEntry()));
+        return client;
+    }
+
+    private static DefaultReporterFactory mockReporterFactory() {
         DefaultReporterFactory factory = mock(DefaultReporterFactory.class);
         when(factory.getReportsDirectory()).thenReturn(new File("."));
         when(factory.createTestReportListener()).thenReturn(new MockReporter());
+        return factory;
+    }
 
+    private static TestSetReportEntry mockTestSetEntry() {
         TestSetReportEntry reportEntry = mock(TestSetReportEntry.class);
         when(reportEntry.getRunMode()).thenReturn(NORMAL_RUN);
         when(reportEntry.getTestRunId()).thenReturn(1L);
         when(reportEntry.getElapsed()).thenReturn(ELAPSED_TIME);
         when(reportEntry.getName()).thenReturn("my test");
         when(reportEntry.getSourceName()).thenReturn("pkg.MyTest");
-
-        ForkClient client = new ForkClient(factory, stream, forkNumber);
-        client.handleEvent(new TestsetStartingEvent(reportEntry));
-        return client;
+        return reportEntry;
     }
 }
