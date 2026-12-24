@@ -180,6 +180,12 @@ public class IntegrationTestMojo extends AbstractSurefireMojo {
     /**
      * Kill the forked test process after a certain number of seconds. If set to 0, wait forever for the process, never
      * timing out.
+     * <p>
+     * Since 3.7.0 the time counts from the launch of the forked JVM until it starts its first test class, and from then
+     * on from the start of that test class, as before. So a fork that hangs before it runs any test is killed as well.
+     * A fork started with a debugger ({@code debugForkedProcess}, or a JDWP agent in {@code argLine},
+     * {@code JAVA_TOOL_OPTIONS} or {@code JDK_JAVA_OPTIONS}) is
+     * timed from its first test class only, since it may wait for the IDE to attach.
      *
      * @since 2.4
      */
