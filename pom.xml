@@ -101,7 +101,7 @@
     <commonsCompress>1.28.0</commonsCompress>
     <commonsCodecVersion>1.23.0</commonsCodecVersion>
     <commonsIoVersion>2.22.0</commonsIoVersion>
-    <plexus-java-version>1.7.1</plexus-java-version>
+    <plexus-java-version>1.8.0</plexus-java-version>
     <!-- Do not upgrade, leads to test failures, MSHARED-1014 -->
     <mavenSharedUtilsVersion>3.5.0</mavenSharedUtilsVersion>
     <jacocoVersion>0.8.16</jacocoVersion>
