@@ -24,6 +24,8 @@ import org.apache.maven.surefire.its.fixture.SurefireLauncher;
 import org.apache.maven.surefire.its.fixture.TestFile;
 import org.junit.jupiter.api.Test;
 
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
+
 /**
  * Test Surefire-570 Multiple report directories
  *
@@ -46,6 +48,8 @@ public class Surefire570MultipleReportDirectoriesIT extends SurefireJUnit4Integr
 
     @Test
     public void testReportWithoutAggregate() throws Exception {
+        // rc-7 drops testFailureIgnore from the report's forked test run, fixed in the next RC
+        assumeFalse("4.0.0-rc-7".equals(System.getProperty("maven.version")), "broken on Maven 4.0.0-rc-7");
         SurefireLauncher surefireLauncher = unpack().failNever();
         surefireLauncher.executeTest();
         surefireLauncher.reset();

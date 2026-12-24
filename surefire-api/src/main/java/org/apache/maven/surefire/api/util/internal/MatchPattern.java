@@ -82,25 +82,6 @@ public class MatchPattern {
     }
 
     /**
-     * @param str the string to check
-     * @param isCaseSensitive check case sensitive or not
-     * @return true in case of matching pattern
-     */
-    public boolean matchPatternStart(String str, boolean isCaseSensitive) {
-        if (regexPattern != null) {
-            // FIXME: ICK! But we can't do partial matches for regex, so we have to reserve judgment until we have
-            // a file to deal with, or we can definitely say this is an exclusion...
-            return true;
-        } else {
-            // the maven-shared-utils original derived altStr from the pattern, which made this always true
-            String altStr = str.replace('\\', '/');
-
-            return SelectorUtils.matchAntPathPatternStart(this, str, File.separator, isCaseSensitive)
-                    || SelectorUtils.matchAntPathPatternStart(this, altStr, "/", isCaseSensitive);
-        }
-    }
-
-    /**
      * @return tokenized string
      */
     public String[] getTokenizedPathString() {

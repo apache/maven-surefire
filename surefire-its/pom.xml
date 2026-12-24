@@ -23,7 +23,7 @@
   <parent>
     <groupId>org.apache.maven.surefire</groupId>
     <artifactId>surefire</artifactId>
-    <version>3.7.0-SNAPSHOT</version>
+    <version>3.7.1-SNAPSHOT</version>
   </parent>
 
   <artifactId>surefire-its</artifactId>
@@ -235,6 +235,7 @@
               <systemPropertyVariables>
                 <surefire.version>${project.version}</surefire.version>
                 <maven.home>${maven.home}</maven.home>
+                <maven.version>${maven.version}</maven.version>
                 <maven.repo.local>${settings.localRepository}</maven.repo.local>
                 <maven.settings.file>${project.build.directory}/private/settings.xml</maven.settings.file>
                 <maven.toolchains.file>${project.build.directory}/private/toolchains.xml</maven.toolchains.file>

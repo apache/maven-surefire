@@ -31,9 +31,18 @@ github:
     squash:  true
     merge:   false
     rebase:  true
-  protected_branches:
-    master: { }
-    surefire-3.5.x: { }
+  rulesets:
+    - name: "Default Branch Protection"
+      type: branch
+      branches:
+        includes:
+          - "~DEFAULT_BRANCH"
+          - "surefire-4.x"
+    - name: "Archive Tags Protection"
+      type: tag
+      branches:
+        includes:
+          - "archive/*"
   pull_requests:
     del_branch_on_merge: true
   features:
@@ -77,6 +86,9 @@ project:
       cc:
         - dev@maven.apache.org
         - users@maven.apache.org
+    vote_result_recipients:
+      cc:
+        - private@maven.apache.org
   features:
     atr_sync: true
     atr_sync_mode: full

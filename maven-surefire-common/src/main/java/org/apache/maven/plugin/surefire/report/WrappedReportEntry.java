@@ -186,6 +186,14 @@ public class WrappedReportEntry implements TestSetReportEntry {
         return withReportNameSuffix(getSourceName(), suffix);
     }
 
+    /**
+     * The qualified class name as the provider sent it, without any fallback, or {@code null} if it sent none.
+     */
+    String getOriginalSourceQualifiedName() {
+        String qualifiedName = original.getSourceQualifiedName();
+        return isBlank(qualifiedName) ? null : qualifiedName;
+    }
+
     String getSourceQualifiedName(String suffix) {
         String qualifiedName = original.getSourceQualifiedName();
         if (qualifiedName != null) {

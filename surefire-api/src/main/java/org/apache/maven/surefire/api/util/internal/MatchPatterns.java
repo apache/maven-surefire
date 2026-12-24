@@ -53,20 +53,6 @@ public class MatchPatterns {
     }
 
     /**
-     * @param name the name
-     * @param isCaseSensitive being case sensetive
-     * @return true if any of the supplied patterns match start
-     */
-    public boolean matchesPatternStart(String name, boolean isCaseSensitive) {
-        for (MatchPattern includesPattern : patterns) {
-            if (includesPattern.matchPatternStart(name, isCaseSensitive)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /**
      * @param sources the sources
      * @return converted match patterns
      */

@@ -53,6 +53,7 @@ import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.api.parallel.ResourceLock;
 import org.junit.jupiter.api.parallel.Resources;
 import org.junit.jupiter.engine.JupiterTestEngine;
@@ -118,6 +119,8 @@ import static org.mockito.Mockito.withSettings;
  *
  * @since 2.22.0
  */
+// some tests set JVM-wide system properties that other test classes would see
+@Isolated
 public class JUnitPlatformProviderTest {
     @Test
     public void shouldPassSurefireRandomSeedToJupiter() {
@@ -418,6 +421,46 @@ public class JUnitPlatformProviderTest {
         assertEquals(
                 TestClass1.TESTS_FOUND + TestClass2.TESTS_FOUND,
                 executionListener.summaries.get(0).getTestsFoundCount());
+    }
+
+    @Test
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
+    public void junit4OnlyProjectRunningClassesInParallelFromSystemPropertiesKeepsOneLaunch() throws Exception {
+        ProviderParameters parameters = providerParametersMock();
+        when(parameters.getProviderProperties()).thenReturn(singletonMap(JUNIT4_ONLY_DETECTED, "true"));
+
+        assertThat(launchesWithVintageParallelClassesSystemProperties(parameters))
+                .hasSize(1);
+    }
+
+    @Test
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
+    public void junit4OnlyProjectKeepsParallelDisabledInPomOverSystemProperties() throws Exception {
+        Map<String, String> properties = new HashMap<>();
+        properties.put(JUNIT4_ONLY_DETECTED, "true");
+        properties.put(CONFIGURATION_PARAMETERS, "junit.vintage.execution.parallel.enabled=false");
+        ProviderParameters parameters = providerParametersMock();
+        when(parameters.getProviderProperties()).thenReturn(properties);
+
+        assertThat(launchesWithVintageParallelClassesSystemProperties(parameters))
+                .hasSize(2);
+    }
+
+    // system properties are read the same way as junit-platform.properties
+    private List<TestExecutionSummary> launchesWithVintageParallelClassesSystemProperties(ProviderParameters parameters)
+            throws Exception {
+        TestPlanSummaryListener executionListener = new TestPlanSummaryListener();
+        JUnitPlatformProvider provider =
+                new JUnitPlatformProvider(parameters, createLauncherSessionWithListeners(executionListener));
+        System.setProperty("junit.vintage.execution.parallel.enabled", "true");
+        System.setProperty("junit.vintage.execution.parallel.classes", "true");
+        try {
+            invokeProvider(provider, newTestsToRun(TestClass1.class, TestClass2.class));
+        } finally {
+            System.clearProperty("junit.vintage.execution.parallel.enabled");
+            System.clearProperty("junit.vintage.execution.parallel.classes");
+        }
+        return executionListener.summaries;
     }
 
     @Test

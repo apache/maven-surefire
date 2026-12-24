@@ -31,8 +31,9 @@ import static org.hamcrest.Matchers.is;
  * Tests {@code runLastFailed}: the second Maven run only runs what failed or didn't finish in the first one.
  * <br>
  * The project has ATest to ETest, run in that order in one fork. With {@code -DfailMe=true}, BTest#fails,
- * one BTest#squares run and the nested CTest$Inner#innerFails fail. With {@code -Dcrash=true}, DCrashTest
- * kills the fork, so ETest never runs.
+ * one BTest#squares run and the nested CTest$Inner#innerFails fail. With {@code -DfailBeforeAll=true} or
+ * {@code -DfailAfterAll=true}, the {@code @BeforeAll} or {@code @AfterAll} of CTest fails. With
+ * {@code -Dcrash=true}, DCrashTest kills the fork, so ETest never runs.
  */
 public class RunLastFailedIT extends SurefireJUnit4IntegrationTestCase {
 
@@ -101,6 +102,124 @@ public class RunLastFailedIT extends SurefireJUnit4IntegrationTestCase {
     }
 
     @Test
+    public void runsNestedFailuresInsideTheTestParameter() throws VerificationException {
+        SurefireLauncher launcher = unpack("/run-last-failed");
+
+        launcher.setLogFileName("log-first.txt")
+                .addGoal("-DfailMe=true")
+                .addGoal("-Dmaven.test.failure.ignore=true")
+                .executeTest()
+                .assertTestSuiteResults(11, 0, 3, 0);
+
+        launcher.reset();
+        OutputValidator validator = launcher.setLogFileName("log-last-failed.txt")
+                .addGoal("-Dsurefire.runLastFailed=true")
+                .setTestToRun("CTest")
+                .maven()
+                .skipClean()
+                .executeTest()
+                .verifyTextInLog("Running only what went wrong last time: 1 failed test(s).");
+        // -Dtest=CTest takes in the nested CTest$Inner, so CTest$Inner#innerFails runs again
+        assertSummary(validator, 1);
+        validator
+                .getSurefireReportsXmlFile("TEST-lastfailed.CTest.xml")
+                .assertContainsText("tests=\"1\"")
+                .assertContainsText("name=\"innerFails\"")
+                .assertNotContainsText("<failure");
+    }
+
+    @Test
+    public void leavesNestedFailuresOutWhenTheTestParameterNamesMethods() throws VerificationException {
+        SurefireLauncher launcher = unpack("/run-last-failed");
+
+        launcher.setLogFileName("log-first.txt")
+                .addGoal("-DfailMe=true")
+                .addGoal("-Dmaven.test.failure.ignore=true")
+                .executeTest()
+                .assertTestSuiteResults(11, 0, 3, 0);
+
+        // a plain -Dtest=CTest#inner* runs nothing: the fork checks CTest$Inner#innerFails by its own class
+        launcher.reset();
+        launcher.setLogFileName("log-method-pattern.txt")
+                .addGoal("-Dsurefire.runLastFailed=true")
+                .setTestToRun("CTest#inner*")
+                .maven()
+                .skipClean()
+                .executeTest()
+                .verifyTextInLog("No failed or unfinished tests found in")
+                .verifyTextNotInLog("Tests run:");
+
+        // the exclude goes to the run as well, so CTest$Inner#innerFails would be left out there
+        launcher.reset();
+        launcher.setLogFileName("log-nested-exclude.txt")
+                .addGoal("-Dsurefire.runLastFailed=true")
+                .setTestToRun("CTest,!CTest$Inner")
+                .maven()
+                .skipClean()
+                .executeTest()
+                .verifyTextInLog("No failed or unfinished tests found in")
+                .verifyTextNotInLog("Tests run:");
+    }
+
+    @Test
+    public void runsAllNestedTestsOfAClassThatFailedOutsideATest() throws VerificationException {
+        SurefireLauncher launcher = unpack("/run-last-failed");
+
+        launcher.setLogFileName("log-first.txt")
+                .addGoal("-DfailMe=true")
+                .addGoal("-DfailAfterAll=true")
+                .addGoal("-Dmaven.test.failure.ignore=true")
+                .executeTest()
+                // the @AfterAll failure counts as one more test
+                .assertTestSuiteResults(12, 0, 4, 0);
+
+        launcher.reset();
+        OutputValidator validator = launcher.setLogFileName("log-last-failed.txt")
+                .addGoal("-Dsurefire.runLastFailed=true")
+                .maven()
+                .skipClean()
+                .executeTest()
+                .verifyTextInLog("Running only what went wrong last time: 2 failed test(s), "
+                        + "1 class(es) that failed outside a test.");
+        // naming BTest#fails and BTest#squares would turn on the method filter in the fork and leave out
+        // CTest$Inner, so BTest runs whole too: 3 tests of CTest and 5 of BTest
+        assertSummary(validator, 8);
+        validator
+                .getSurefireReportsXmlFile("TEST-lastfailed.CTest.xml")
+                .assertContainsText("tests=\"3\"")
+                .assertContainsText("name=\"innerPasses\"");
+    }
+
+    @Test
+    public void runsAllNestedTestsOfAClassWhoseBeforeAllFailed() throws VerificationException {
+        SurefireLauncher launcher = unpack("/run-last-failed");
+
+        launcher.setLogFileName("log-first.txt")
+                .addGoal("-DfailMe=true")
+                .addGoal("-DfailBeforeAll=true")
+                .addGoal("-Dmaven.test.failure.ignore=true")
+                .executeTest()
+                // the tests of CTest don't run, its @BeforeAll failure counts as one test
+                .assertTestSuiteResults(9, 0, 3, 0);
+
+        launcher.reset();
+        OutputValidator validator = launcher.setLogFileName("log-last-failed.txt")
+                .addGoal("-Dsurefire.runLastFailed=true")
+                .maven()
+                .skipClean()
+                .executeTest()
+                .verifyTextInLog("Running only what went wrong last time: 2 failed test(s), "
+                        + "1 class(es) that failed outside a test.");
+        // the report of CTest doesn't list CTest$Inner, it never ran. It runs now, with BTest whole next to it.
+        validator
+                .getSurefireReportsXmlFile("TEST-lastfailed.CTest.xml")
+                .assertContainsText("tests=\"3\"")
+                .assertContainsText("name=\"innerPasses\"")
+                .assertContainsText("name=\"innerFails\"");
+        assertSummary(validator, 8);
+    }
+
+    @Test
     public void runsTheClassesThatDidNotFinishAfterACrash() throws VerificationException {
         SurefireLauncher launcher = unpack("/run-last-failed");
 
@@ -122,8 +241,9 @@ public class RunLastFailedIT extends SurefireJUnit4IntegrationTestCase {
                 .executeTest()
                 .verifyTextInLog("Running only what went wrong last time: 3 failed test(s), "
                         + "2 class(es) that didn't finish.");
-        // the 5 failed tests of BTest and CTest, then DCrashTest and ETest
-        assertSummary(validator, 7);
+        // BTest and CTest$Inner run whole next to the classes that didn't finish: 5 + 2 tests, then DCrashTest
+        // and ETest
+        assertSummary(validator, 9);
         validator.getSurefireReportsXmlFile("TEST-lastfailed.ETest.xml").assertFileExists();
         validator.getTargetFile(".surefire-reports-run-in-progress").assertFileNotExists();
     }

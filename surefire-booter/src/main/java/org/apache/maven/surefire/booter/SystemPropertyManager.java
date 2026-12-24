@@ -64,9 +64,11 @@ public class SystemPropertyManager {
 
     public static File writePropertiesFile(
             Properties properties, File tempDirectory, String name, boolean keepForkFiles) throws IOException {
-        File file = TempFileManager.instance(tempDirectory).createTempFile(name, "tmp");
+        TempFileManager tempFiles = TempFileManager.instance(tempDirectory);
+        File file = tempFiles.createTempFile(name, "tmp");
         if (!keepForkFiles) {
-            file.deleteOnExit();
+            // like File.deleteOnExit(), but the file is forgotten once the fork has deleted it
+            tempFiles.setDeleteOnExit(true);
         }
 
         writePropertiesFile(file, name, properties);

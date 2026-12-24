@@ -45,7 +45,7 @@ public class Surefire224WellFormedXmlFailuresIT extends SurefireJUnit4Integratio
 
         ReportTestSuite suite =
                 HelperAssertions.extractReports(outputValidator.getBaseDir()).get(0);
-        List<org.apache.maven.plugins.surefire.report.ReportTestCase> testCases = suite.getTestCases();
+        List<ReportTestCase> testCases = suite.getTestCases();
         assertEquals(4, testCases.size(), "Wrong number of test case objects");
         ReportTestCase testQuote = null, testLower = null, testGreater = null, testU0000 = null;
         for (ReportTestCase current : testCases) {

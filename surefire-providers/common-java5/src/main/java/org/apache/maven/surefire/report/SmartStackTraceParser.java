@@ -19,8 +19,12 @@
 package org.apache.maven.surefire.report;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Objects;
+import java.util.Set;
 
 import org.apache.maven.surefire.api.report.SafeThrowable;
 
@@ -49,7 +53,7 @@ public class SmartStackTraceParser {
         this.testClassName = testClassName;
         testClass = toClass(testClassName);
         this.throwable = new SafeThrowable(throwable);
-        stackTrace = throwable.getStackTrace();
+        stackTrace = stackTraceOf(throwable);
     }
 
     private static Class<?> toClass(String name) {
@@ -164,22 +168,20 @@ public class SmartStackTraceParser {
     }
 
     static Throwable findTopmostWithClass(final Throwable t, StackTraceFilter filter) {
-        Throwable n = t;
-        do {
-            if (containsClassName(n.getStackTrace(), filter)) {
+        Set<Throwable> seen = newIdentitySet();
+        for (Throwable n = t; n != null && seen.add(n); n = n.getCause()) {
+            if (containsClassName(stackTraceOf(n), filter)) {
                 return n;
             }
-
-            n = n.getCause();
-        } while (n != null);
+        }
         return t;
     }
 
     public static String stackTraceWithFocusOnClassAsString(Throwable t, String className) {
         StackTraceFilter filter = new ClassNameStackTraceFilter(className);
         Throwable topmost = findTopmostWithClass(t, filter);
-        List<StackTraceElement> stackTraceElements = focusInsideClass(topmost.getStackTrace(), filter);
-        String s = causeToString(topmost.getCause(), filter);
+        List<StackTraceElement> stackTraceElements = focusInsideClass(stackTraceOf(topmost), filter);
+        String s = causeToString(t, topmost, filter);
         return toString(t, stackTraceElements, filter) + s;
     }
 
@@ -202,27 +204,48 @@ public class SmartStackTraceParser {
         return false;
     }
 
-    private static String causeToString(Throwable cause, StackTraceFilter filter) {
+    private static String causeToString(Throwable t, Throwable topmost, StackTraceFilter filter) {
         StringBuilder resp = new StringBuilder();
-        while (cause != null) {
+        // t is the header and topmost gives the frames, so in a cycle don't print them, or anything between, again
+        Set<Throwable> seen = newIdentitySet();
+        Throwable n = t;
+        while (n != null && seen.add(n) && n != topmost) {
+            n = n.getCause();
+        }
+        for (Throwable cause = topmost.getCause(); cause != null && seen.add(cause); cause = cause.getCause()) {
             resp.append("Caused by: ");
-            resp.append(toString(cause, asList(cause.getStackTrace()), filter));
-            cause = cause.getCause();
+            resp.append(toString(cause, asList(stackTraceOf(cause)), filter));
         }
         return resp.toString();
+    }
+
+    // two exceptions can be the cause of each other, so remember which ones we already walked through
+    private static Set<Throwable> newIdentitySet() {
+        return Collections.newSetFromMap(new IdentityHashMap<>());
+    }
+
+    /**
+     * The frames of {@code t}, or none. A mocked exception can return null here, or throw, and an overridden
+     * {@code getStackTrace()} can even give back null frames, which we leave out.
+     */
+    public static StackTraceElement[] stackTraceOf(Throwable t) {
+        try {
+            StackTraceElement[] stackTrace = t.getStackTrace();
+            return stackTrace == null
+                    ? new StackTraceElement[0]
+                    : Arrays.stream(stackTrace).filter(Objects::nonNull).toArray(StackTraceElement[]::new);
+        } catch (Throwable e) {
+            return new StackTraceElement[0];
+        }
     }
 
     private static String toString(Throwable t, Iterable<StackTraceElement> elements, StackTraceFilter filter) {
         StringBuilder result = new StringBuilder();
         if (t != null) {
             result.append(t.getClass().getName());
-            String msg;
-            // SUREFIRE-818
-            try {
-                msg = t.getMessage();
-            } catch (NullPointerException npe) {
-                msg = "";
-            }
+            // SUREFIRE-818: a test's exception can throw from getMessage(). Like toString(), we take the localized
+            // message, which is also the one the XML report gets, so both read the same error type.
+            String msg = new SafeThrowable(t).getLocalizedMessage();
             if (msg != null) {
                 result.append(": ");
                 if (isMultiLine(msg)) {

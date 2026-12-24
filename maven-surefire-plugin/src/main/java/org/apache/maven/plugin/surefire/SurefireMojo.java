@@ -132,6 +132,12 @@ public class SurefireMojo extends AbstractSurefireMojo implements SurefireReport
     /**
      * Kill the forked test process after a certain number of seconds. If set to 0, wait forever for the process, never
      * timing out.
+     * <p>
+     * Since 3.7.0 the time counts from the launch of the forked JVM until it starts its first test class, and from then
+     * on from the start of that test class, as before. So a fork that hangs before it runs any test is killed as well.
+     * A fork started with a debugger ({@code debugForkedProcess}, or a JDWP agent in {@code argLine},
+     * {@code JAVA_TOOL_OPTIONS} or {@code JDK_JAVA_OPTIONS}) is
+     * timed from its first test class only, since it may wait for the IDE to attach.
      *
      * @since 2.4
      */
@@ -296,6 +302,8 @@ public class SurefireMojo extends AbstractSurefireMojo implements SurefireReport
      * It reads the XML reports of the last run, so don't run {@code clean} in between. It runs the tests that
      * failed or had an error, and the test classes that didn't finish because the last run stopped early
      * (fork crash, timeout, Maven killed). If nothing failed, no tests run. If there are no reports, all tests run.
+     * When a class has to run in full, for instance after a failure in its {@code @BeforeAll}, the other classes with
+     * a failed test run in full too.
      * <br>
      * Unlike {@code rerunFailingTestsCount}, which retries failing tests right away in the same run, this works
      * across runs. The {@code test} parameter, includes and excludes still apply.

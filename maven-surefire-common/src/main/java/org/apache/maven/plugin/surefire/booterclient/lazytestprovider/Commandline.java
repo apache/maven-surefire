@@ -18,8 +18,11 @@
  */
 package org.apache.maven.plugin.surefire.booterclient.lazytestprovider;
 
+import java.io.File;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentLinkedDeque;
 
@@ -28,6 +31,7 @@ import java.util.concurrent.ConcurrentLinkedDeque;
  */
 public class Commandline extends org.apache.maven.surefire.extensions.util.Commandline {
     private final Collection<String> excludedEnvironmentVariables;
+    private final List<File> tempFiles = new ArrayList<>();
 
     /**
      * For testing purposes only.
@@ -49,5 +53,16 @@ public class Commandline extends org.apache.maven.surefire.extensions.util.Comma
             env.remove(name);
         }
         return env;
+    }
+
+    /**
+     * Remembers a temporary file the forked JVM needs, so it can be deleted once the fork has ended.
+     */
+    public void addTempFile(File file) {
+        tempFiles.add(file);
+    }
+
+    public List<File> getTempFiles() {
+        return Collections.unmodifiableList(tempFiles);
     }
 }

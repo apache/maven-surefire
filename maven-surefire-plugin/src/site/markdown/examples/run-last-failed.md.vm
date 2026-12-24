@@ -69,6 +69,8 @@ You can use both together.
 - A test class that failed outside a test method (e.g. in a `@BeforeAll` method) runs again in full.
   So does a class whose failed test names can't be mapped back to a Java method, e.g. with
   `usePhrasedTestCaseMethodName` in the `statelessTestsetReporter` configuration.
+- When a class runs again in full, the other classes with a failed test run again in full too. Naming only their
+  failed tests would leave out the `@Nested` classes of the class that runs in full.
 - With `usePhrasedTestCaseClassName`, the reports don't hold the class names any more, so all tests run.
 - To know whether the previous build finished, the plugin keeps a small hidden file next to `reportsDirectory`
   while the tests run, e.g. `target/.${thisPlugin.toLowerCase()}-reports-run-in-progress`.

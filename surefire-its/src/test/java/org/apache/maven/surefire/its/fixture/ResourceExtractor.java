@@ -19,12 +19,12 @@
 package org.apache.maven.surefire.its.fixture;
 
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URL;
+import java.nio.file.Files;
 import java.util.Enumeration;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
@@ -84,14 +84,14 @@ final class ResourceExtractor {
                             //noinspection ResultOfMethodCallIgnored
                             destFile.mkdirs();
                         } else {
-                            try (OutputStream fos = new FileOutputStream(destFile)) {
+                            try (OutputStream fos = Files.newOutputStream(destFile.toPath())) {
                                 IOUtils.copy(z.getInputStream(ze), fos);
                             }
                         }
                     }
                 }
             } else {
-                try (OutputStream fos = new FileOutputStream(dest)) {
+                try (OutputStream fos = Files.newOutputStream(dest.toPath())) {
                     IOUtils.copy(cl.getResourceAsStream(resourcePath), fos);
                 }
             }

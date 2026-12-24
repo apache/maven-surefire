@@ -333,10 +333,18 @@ public class JUnitPlatformProvider extends AbstractProvider {
      * test in memory, which is too much for big suites (#3511). Classes running in parallel still run together.
      */
     private boolean runsOneClassAtATime() {
-        Map<String, String> configuration = getConfigurationParameters();
-        boolean parallelClasses = Boolean.parseBoolean(configuration.get("junit.vintage.execution.parallel.enabled"))
-                && Boolean.parseBoolean(configuration.get("junit.vintage.execution.parallel.classes"));
-        return Boolean.parseBoolean(parameters.getProviderProperties().get(JUNIT4_ONLY_DETECTED)) && !parallelClasses;
+        if (!Boolean.parseBoolean(parameters.getProviderProperties().get(JUNIT4_ONLY_DETECTED))) {
+            return false;
+        }
+        // read the flags as JUnit does: POM settings first, then system properties and junit-platform.properties
+        ConfigurationParameters configuration = newRequest().build().getConfigurationParameters();
+        boolean enabled = configuration
+                .getBoolean("junit.vintage.execution.parallel.enabled")
+                .orElse(false);
+        boolean classes = configuration
+                .getBoolean("junit.vintage.execution.parallel.classes")
+                .orElse(false);
+        return !(enabled && classes);
     }
 
     /**

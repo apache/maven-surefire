@@ -21,9 +21,12 @@ package org.apache.maven.plugin.surefire.lastfailed;
 import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -38,6 +41,7 @@ import org.apache.maven.surefire.api.testset.ResolvedTest;
 import org.apache.maven.surefire.api.testset.TestListResolver;
 
 import static java.util.Collections.singletonList;
+import static org.apache.maven.plugin.surefire.report.FileReporterUtils.stripIllegalFilenameChars;
 import static org.apache.maven.surefire.api.testset.TestListResolver.toClassFileName;
 import static org.apache.maven.surefire.shared.lang3.StringUtils.isBlank;
 
@@ -45,7 +49,8 @@ import static org.apache.maven.surefire.shared.lang3.StringUtils.isBlank;
  * Finds the tests to run again for {@code runLastFailed}, by reading the XML reports of the last run.
  * <br>
  * It picks the test methods that failed, and the classes that didn't finish because the last run stopped
- * early. The result uses the {@code -Dtest} syntax and never goes beyond what the user asked for.
+ * early. When a class has to run whole, the classes of the failed methods run whole too, so no nested class is
+ * left out. The result uses the {@code -Dtest} syntax and never goes beyond what the user asked for.
  */
 public final class LastFailedTestsResolver {
     private static final String REPORT_PREFIX = "TEST-";
@@ -99,7 +104,7 @@ public final class LastFailedTestsResolver {
             return LastFailedTests.runAll();
         }
 
-        List<ReportTestSuite> suites = readReports();
+        Map<ReportTestSuite, String> suites = readReports();
         Set<String> unfinishedRunClasses = null;
         long unfinishedRunStart = 0;
         if (marker.exists()) {
@@ -124,8 +129,11 @@ public final class LastFailedTestsResolver {
         // sorted, so the result is always the same
         Map<String, Set<String>> failedMethods = new TreeMap<>();
         Set<String> failedClasses = new TreeSet<>();
-        for (ReportTestSuite suite : suites) {
-            for (ReportTestCase testCase : suite.getTestCases()) {
+        // the class whose report holds a failed method, e.g. OrderTest for OrderTest$Create
+        Map<String, String> reportClasses = new HashMap<>();
+        for (Map.Entry<ReportTestSuite, String> report : suites.entrySet()) {
+            String reportClass = report.getValue();
+            for (ReportTestCase testCase : report.getKey().getTestCases()) {
                 if (!testCase.hasFailure() && !testCase.hasError()) {
                     continue;
                 }
@@ -135,16 +143,16 @@ public final class LastFailedTestsResolver {
                     logger.debug("runLastFailed ignores " + testCase.getFullName() + ", not a test class of this run");
                     continue;
                 }
-                String classFile = toClassFileName(className);
                 String methodName = phrasedMethodNames ? null : toMethodName(testCase.getName(), className);
                 if (methodName == null) {
-                    if (userFilter.shouldRun(classFile, null)) {
+                    if (shouldRun(userFilter, className, reportClass, null)) {
                         failedClasses.add(className);
                     }
-                } else if (userFilter.shouldRun(classFile, methodName)) {
+                } else if (shouldRun(userFilter, className, reportClass, methodName)) {
                     failedMethods
                             .computeIfAbsent(className, c -> new TreeSet<>())
                             .add(methodName);
+                    reportClasses.put(className, reportClass);
                 }
             }
         }
@@ -152,7 +160,7 @@ public final class LastFailedTestsResolver {
         Set<String> unfinishedClasses = new TreeSet<>();
         if (unfinishedRunClasses != null) {
             Set<String> finishedTopLevelClasses = new HashSet<>();
-            for (ReportTestSuite suite : suites) {
+            for (ReportTestSuite suite : suites.keySet()) {
                 String className = toClassName(suite.getFullClassName());
                 if (className != null && suite.getLastModified() >= unfinishedRunStart) {
                     finishedTopLevelClasses.add(topLevelClass(className));
@@ -176,12 +184,28 @@ public final class LastFailedTestsResolver {
         for (String className : wholeClasses) {
             tests.addAll(wholeClassPatterns(className, userFilter));
         }
+        // Naming a method turns on the fork's method filter, which checks each test by its own class: next to a
+        // class we run whole, it would leave out its @Nested classes, and the reports can't always tell us those.
+        // So then we run the class of each failed method whole instead. Not when -Dtest names methods itself, the
+        // nested classes didn't run with their class in the first place.
+        boolean nameMethods = wholeClasses.isEmpty() || userFilter.hasMethodPatterns();
+        Set<String> classesRunWhole = new HashSet<>(wholeClasses);
         int failedMethodCount = 0;
         for (Map.Entry<String, Set<String>> entry : failedMethods.entrySet()) {
-            // no need to list the failed methods of a class we run whole
-            if (!wholeClasses.contains(entry.getKey())) {
-                tests.add(entry.getKey() + "#" + String.join("+", entry.getValue()));
-                failedMethodCount += entry.getValue().size();
+            String className = entry.getKey();
+            List<String> enclosingClasses = enclosingClasses(className, reportClasses.get(className));
+            if (wholeClasses.contains(className)
+                    || (!nameMethods && enclosingClasses.stream().anyMatch(wholeClasses::contains))) {
+                // runs again with the class that failed or didn't finish
+                continue;
+            }
+            failedMethodCount += entry.getValue().size();
+            if (nameMethods) {
+                tests.add(className + "#" + String.join("+", entry.getValue()));
+            } else if (enclosingClasses.stream().noneMatch(classesRunWhole::contains)) {
+                // sorted, so an enclosing class we run whole comes first
+                tests.addAll(wholeClassPatterns(className, userFilter));
+                classesRunWhole.add(className);
             }
         }
 
@@ -220,16 +244,70 @@ public final class LastFailedTestsResolver {
         return patterns.isEmpty() ? singletonList(className) : patterns;
     }
 
-    private List<ReportTestSuite> readReports() {
+    /**
+     * The report of {@code OrderTest} also holds the tests of its {@code @Nested} class {@code OrderTest$Create}.
+     * {@code -Dtest=OrderTest} runs them too, as long as no method is named: a method pattern turns on a filter
+     * in the fork that checks each test by its own class. An exclude of the nested class still counts, the next
+     * run gets it as well, and so does an exclude of a class it sits in.
+     *
+     * @param reportClass the class whose report holds the test
+     */
+    private static boolean shouldRun(
+            TestListResolver userFilter, String className, String reportClass, String methodName) {
+        if (userFilter.hasMethodPatterns()) {
+            return userFilter.shouldRun(toClassFileName(className), methodName);
+        }
+        List<String> classes = new ArrayList<>(enclosingClasses(className, reportClass));
+        classes.add(className);
+        // an exclude of FooTest$Inner also leaves out FooTest$Inner$Deep, even when FooTest* takes it in
+        if (classes.stream()
+                .anyMatch(c -> userFilter.getExcludedPatterns().stream()
+                        .anyMatch(excluded -> excluded.matchAsExclusive(toClassFileName(c), methodName)))) {
+            return false;
+        }
+        return classes.stream().anyMatch(c -> userFilter.shouldRun(toClassFileName(c), methodName));
+    }
+
+    /**
+     * The classes that hold {@code className}, from the class of its report down: {@code pkg.A} and
+     * {@code pkg.A$B} for {@code pkg.A$B$C} in the report of {@code pkg.A}. None when the report has another
+     * name, a display name for instance, as we can't tell then how the class ran.
+     */
+    static List<String> enclosingClasses(String className, String reportClass) {
+        List<String> classes = new ArrayList<>();
+        if (className.startsWith(reportClass + "$")) {
+            classes.add(reportClass);
+            for (int i = className.indexOf('$', reportClass.length() + 1); i != -1; i = className.indexOf('$', i + 1)) {
+                classes.add(className.substring(0, i));
+            }
+        }
+        return classes;
+    }
+
+    /**
+     * Reads the reports. Each suite comes with the class its report is named after: {@code pkg.FooTest} for
+     * {@code TEST-pkg.FooTest.xml}, which also holds the tests of the nested classes of {@code FooTest}.
+     */
+    private Map<ReportTestSuite, String> readReports() {
         File[] reports = reportsDirectory.listFiles(
                 (dir, name) -> name.startsWith(REPORT_PREFIX) && name.endsWith(REPORT_EXTENSION));
         if (reports == null) {
-            return Collections.emptyList();
+            return Collections.emptyMap();
         }
-        List<ReportTestSuite> suites = new ArrayList<>();
+        // a class can be in two reports, so read them in the same order every time
+        Arrays.sort(reports);
+        Map<ReportTestSuite, String> suites = new LinkedHashMap<>();
         for (File report : reports) {
+            String name = report.getName();
+            String reportClass = name.substring(REPORT_PREFIX.length(), name.length() - REPORT_EXTENSION.length());
+            String suffix = isBlank(reportNameSuffix) ? null : stripIllegalFilenameChars("-" + reportNameSuffix);
+            if (suffix != null && reportClass.endsWith(suffix)) {
+                reportClass = reportClass.substring(0, reportClass.length() - suffix.length());
+            }
             try {
-                suites.addAll(new TestSuiteXmlParser(logger).parse(report.getAbsolutePath()));
+                for (ReportTestSuite suite : new TestSuiteXmlParser(logger).parse(report.getAbsolutePath())) {
+                    suites.put(suite, reportClass);
+                }
             } catch (Exception e) {
                 // e.g. a report cut short when the run was killed
                 logger.warning("runLastFailed skips the report " + report + ", it can't be read: " + e.getMessage());
