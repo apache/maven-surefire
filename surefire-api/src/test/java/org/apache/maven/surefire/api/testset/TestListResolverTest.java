@@ -24,6 +24,7 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Set;
 
 import org.junit.jupiter.api.Test;
@@ -32,6 +33,7 @@ import static java.util.Arrays.asList;
 import static java.util.Collections.addAll;
 import static java.util.Collections.emptySet;
 import static java.util.Collections.singleton;
+import static java.util.Collections.singletonList;
 import static org.apache.maven.surefire.api.testset.ResolvedTest.Type.CLASS;
 import static org.apache.maven.surefire.api.testset.TestListResolver.newTestListResolver;
 import static org.hamcrest.MatcherAssert.assertThat;
@@ -458,6 +460,112 @@ public class TestListResolverTest {
         assertFalse(resolver.shouldRun("pkg/MyTest.class", "test", "test[0]"));
         assertFalse(resolver.shouldRun("pkg/MyTest.class", "test", "test[1]"));
         assertTrue(resolver.shouldRun("pkg/MyTest.class", "anotherTest", "anotherTest[1]"));
+    }
+
+    private static final String OUTER = "pkg/MyTest.class";
+
+    private static final String INNER = "pkg/MyTest$Inner.class";
+
+    private static final String DEEP = "pkg/MyTest$Inner$Deep.class";
+
+    private static final List<String> IN_OUTER = singletonList(OUTER);
+
+    private static final List<String> IN_INNER = asList(OUTER, INNER);
+
+    @Test
+    public void testNestedClassOfEntryWithoutMethodRunsNextToEntryWithMethod() {
+        TestListResolver resolver = new TestListResolver("MyTest,OtherTest#one");
+        assertFalse(resolver.shouldRun(INNER, "nested"));
+        assertTrue(resolver.shouldRun(INNER, "nested", null, IN_OUTER));
+        assertTrue(resolver.shouldRun(DEEP, "deep", null, IN_INNER));
+        assertTrue(resolver.shouldRun(OUTER, "plain", null, Collections.<String>emptyList()));
+        assertTrue(resolver.shouldRun("pkg/OtherTest.class", "one", null, Collections.<String>emptyList()));
+        assertFalse(resolver.shouldRun("pkg/OtherTest.class", "two", null, Collections.<String>emptyList()));
+    }
+
+    @Test
+    public void testNestedClassOfEntryWithoutMethodDoesNotMatchSimilarName() {
+        TestListResolver resolver = new TestListResolver("MyTest,OtherTest#one");
+        assertFalse(resolver.shouldRun("pkg/MyTestX$Inner.class", "nested", null, singletonList("pkg/MyTestX.class")));
+        assertFalse(resolver.shouldRun("pkg/Other$Inner.class", "nested", null, singletonList("pkg/Other.class")));
+    }
+
+    @Test
+    public void testNestedClassOfEntryWithMethodDoesNotRun() {
+        TestListResolver resolver = new TestListResolver("MyTest#plain");
+        assertTrue(resolver.shouldRun(OUTER, "plain", null, Collections.<String>emptyList()));
+        assertFalse(resolver.shouldRun(INNER, "nested", null, IN_OUTER));
+        assertFalse(resolver.shouldRun(INNER, "plain", null, IN_OUTER));
+        // an entry with a method only has no class that could take in a nested class
+        TestListResolver methodOnly = new TestListResolver("#nested*");
+        assertTrue(methodOnly.shouldRun(INNER, "nested", null, IN_OUTER));
+        assertFalse(methodOnly.shouldRun(INNER, "plain", null, IN_OUTER));
+        assertFalse(new TestListResolver("MyTest#plain,OtherTest#one").shouldRun(INNER, "nested", null, IN_OUTER));
+    }
+
+    @Test
+    public void testNestedClassOfIncludedClassAlongsideOtherEntryWithMethod() {
+        TestListResolver resolver = new TestListResolver("MyTest#plain,MyTest$Inner");
+        assertTrue(resolver.shouldRun(INNER, "nested", null, IN_OUTER));
+        assertTrue(resolver.shouldRun(DEEP, "deep", null, IN_INNER));
+        assertFalse(resolver.shouldRun(OUTER, "other", null, Collections.<String>emptyList()));
+    }
+
+    @Test
+    public void testExcludeOfNestedClassWinsOverIncludeOfEnclosingClass() {
+        TestListResolver resolver = new TestListResolver("MyTest,!MyTest$Inner,OtherTest#one");
+        assertTrue(resolver.shouldRun(OUTER, "plain", null, Collections.<String>emptyList()));
+        assertFalse(resolver.shouldRun(INNER, "nested", null, IN_OUTER));
+        assertFalse(resolver.shouldRun(DEEP, "deep", null, IN_INNER));
+
+        resolver = new TestListResolver("MyTest,!MyTest$Inner$Deep,OtherTest#one");
+        assertTrue(resolver.shouldRun(INNER, "nested", null, IN_OUTER));
+        assertFalse(resolver.shouldRun(DEEP, "deep", null, IN_INNER));
+    }
+
+    @Test
+    public void testExcludedMethodOfEnclosingClassDoesNotLeaveOutNestedClass() {
+        TestListResolver resolver = new TestListResolver("MyTest,!MyTest#plain");
+        assertFalse(resolver.shouldRun(OUTER, "plain", null, Collections.<String>emptyList()));
+        assertTrue(resolver.shouldRun(INNER, "nested", null, IN_OUTER));
+        // the method name of the exclude is not looked for in the nested class
+        resolver = new TestListResolver("MyTest,!MyTest#nested");
+        assertTrue(resolver.shouldRun(INNER, "nested", null, IN_OUTER));
+        // but an exclude of the nested class method is
+        resolver = new TestListResolver("MyTest,!MyTest$Inner#nested");
+        assertFalse(resolver.shouldRun(INNER, "nested", null, IN_OUTER));
+        assertTrue(resolver.shouldRun(DEEP, "deep", null, IN_INNER));
+    }
+
+    @Test
+    public void testExplicitNestedEntryRunsAlthoughEnclosingClassIsExcluded() {
+        TestListResolver resolver = new TestListResolver("!MyTest,MyTest$Inner#nested");
+        assertTrue(resolver.shouldRun(INNER, "nested", null, IN_OUTER));
+        assertFalse(resolver.shouldRun(INNER, "other", null, IN_OUTER));
+
+        resolver = new TestListResolver("MyTest$Inner,!MyTest,OtherTest#one");
+        assertTrue(resolver.shouldRun(INNER, "nested", null, IN_OUTER));
+        assertTrue(resolver.shouldRun(DEEP, "deep", null, IN_INNER));
+    }
+
+    @Test
+    public void testNestedClassWithRegexAndWildcardEntries() {
+        TestListResolver resolver = new TestListResolver("%regex[.*MyTest.class],OtherTest#one");
+        assertTrue(resolver.shouldRun(INNER, "nested", null, IN_OUTER));
+        resolver = new TestListResolver("My*,OtherTest#one");
+        assertTrue(resolver.shouldRun(INNER, "nested", null, IN_OUTER));
+    }
+
+    @Test
+    public void testNestedClassWithIndexOfParameterizedTest() {
+        TestListResolver resolver = new TestListResolver("MyTest,!MyTest$Inner#test[1],OtherTest#one");
+        assertTrue(resolver.shouldRun(INNER, "test", "test[0]", IN_OUTER));
+        assertFalse(resolver.shouldRun(INNER, "test", "test[1]", IN_OUTER));
+    }
+
+    @Test
+    public void testNestedClassWithEmptyResolver() {
+        assertTrue(TestListResolver.getEmptyTestListResolver().shouldRun(INNER, "nested", null, IN_OUTER));
     }
 
     private static Set<ResolvedTest> resolveClass(String patterns) {

@@ -184,10 +184,10 @@ public final class LastFailedTestsResolver {
         for (String className : wholeClasses) {
             tests.addAll(wholeClassPatterns(className, userFilter));
         }
-        // Naming a method turns on the fork's method filter, which checks each test by its own class: next to a
-        // class we run whole, it would leave out its @Nested classes, and the reports can't always tell us those.
-        // So then we run the class of each failed method whole instead. Not when -Dtest names methods itself, the
-        // nested classes didn't run with their class in the first place.
+        // Naming a method turns on the fork's method filter. Before 3.7.1 it checked each test by its own class:
+        // next to a class we run whole, it would leave out its @Nested classes, and the reports can't always tell
+        // us those. So then we run the class of each failed method whole instead. Not when -Dtest names methods
+        // itself, the filter is on in any case and we name the failed methods.
         boolean nameMethods = wholeClasses.isEmpty() || userFilter.hasMethodPatterns();
         Set<String> classesRunWhole = new HashSet<>(wholeClasses);
         int failedMethodCount = 0;
@@ -246,18 +246,25 @@ public final class LastFailedTestsResolver {
 
     /**
      * The report of {@code OrderTest} also holds the tests of its {@code @Nested} class {@code OrderTest$Create}.
-     * {@code -Dtest=OrderTest} runs them too, as long as no method is named: a method pattern turns on a filter
-     * in the fork that checks each test by its own class. An exclude of the nested class still counts, the next
-     * run gets it as well, and so does an exclude of a class it sits in.
+     * {@code -Dtest=OrderTest} runs them too, also when another entry names a method. An exclude of the nested
+     * class still counts, the next run gets it as well. So does an exclude of a class it sits in, unless
+     * {@code -Dtest} names a method: then the fork only looks at the classes from the one {@code -Dtest} includes
+     * down to the nested class, and the same is done here.
      *
      * @param reportClass the class whose report holds the test
      */
     private static boolean shouldRun(
             TestListResolver userFilter, String className, String reportClass, String methodName) {
+        List<String> enclosingClasses = enclosingClasses(className, reportClass);
         if (userFilter.hasMethodPatterns()) {
-            return userFilter.shouldRun(toClassFileName(className), methodName);
+            // the fork's method filter does the same, it takes in the classes nested in an entry without a method
+            List<String> enclosingClassFiles = new ArrayList<>();
+            for (String enclosingClass : enclosingClasses) {
+                enclosingClassFiles.add(toClassFileName(enclosingClass));
+            }
+            return userFilter.shouldRun(toClassFileName(className), methodName, null, enclosingClassFiles);
         }
-        List<String> classes = new ArrayList<>(enclosingClasses(className, reportClass));
+        List<String> classes = new ArrayList<>(enclosingClasses);
         classes.add(className);
         // an exclude of FooTest$Inner also leaves out FooTest$Inner$Deep, even when FooTest* takes it in
         if (classes.stream()

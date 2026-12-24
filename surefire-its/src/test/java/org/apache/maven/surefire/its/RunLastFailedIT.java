@@ -162,6 +162,32 @@ public class RunLastFailedIT extends SurefireJUnit4IntegrationTestCase {
     }
 
     @Test
+    public void runsNestedFailuresWhenTheTestParameterNamesMethodsOfOtherClasses() throws VerificationException {
+        SurefireLauncher launcher = unpack("/run-last-failed");
+
+        launcher.setLogFileName("log-first.txt")
+                .addGoal("-DfailMe=true")
+                .addGoal("-Dmaven.test.failure.ignore=true")
+                .executeTest()
+                .assertTestSuiteResults(11, 0, 3, 0);
+
+        // the method of ATest turns on the method filter in the fork, which still takes in CTest$Inner
+        launcher.reset();
+        OutputValidator validator = launcher.setLogFileName("log-last-failed.txt")
+                .addGoal("-Dsurefire.runLastFailed=true")
+                .setTestToRun("CTest,ATest#passes")
+                .maven()
+                .skipClean()
+                .executeTest()
+                .verifyTextInLog("Running only what went wrong last time: 1 failed test(s).");
+        assertSummary(validator, 1);
+        validator
+                .getSurefireReportsXmlFile("TEST-lastfailed.CTest.xml")
+                .assertContainsText("name=\"innerFails\"")
+                .assertNotContainsText("<failure");
+    }
+
+    @Test
     public void runsAllNestedTestsOfAClassThatFailedOutsideATest() throws VerificationException {
         SurefireLauncher launcher = unpack("/run-last-failed");
 

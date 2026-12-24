@@ -22,6 +22,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Set;
 
 import static java.util.Collections.singleton;
@@ -188,13 +189,65 @@ public class TestListResolver implements GenericTestPattern<ResolvedTest, String
      * @since 3.6.2
      */
     public boolean shouldRun(String testClassFile, String methodName, String otherMethodName) {
+        return shouldRun(testClassFile, methodName, otherMethodName, Collections.emptyList());
+    }
+
+    /**
+     * Same as {@link #shouldRun(String, String, String)} for a test in a class nested in other classes, e.g. a
+     * JUnit Jupiter {@code @Nested} class. Such a test also runs when an entry without a method, like
+     * {@code -Dtest=MyTest}, includes a class it sits in, whether or not another entry names a method.
+     * An entry with a method never takes in the nested classes. An exclude still wins: it leaves out the test
+     * when it matches the test, or a class from the included one down to the test. An include of a nested class
+     * is not cancelled by an exclude of a class around it.
+     *
+     * @param testClassFile format must be e.g. "my/package/MyTest$Inner.class" including class extension
+     * @param methodName real test-method name, e.g. {@code test}
+     * @param otherMethodName the other name of the same test, e.g. {@code test[1]}; or null
+     * @param enclosingClassFiles the classes the test class sits in, the outermost first, in the format of
+     * {@code testClassFile}, e.g. "my/package/MyTest.class"; the class of the test itself is not part of them
+     * @return {@code true} if the test should run
+     * @since 3.7.1
+     */
+    public boolean shouldRun(
+            String testClassFile, String methodName, String otherMethodName, List<String> enclosingClassFiles) {
         if (isEmpty()) {
             return true;
         }
-        if (isExcluded(testClassFile, methodName) || isExcluded(testClassFile, otherMethodName)) {
+        if (isExcluded(testClassFile, methodName)
+                || otherMethodName != null && isExcluded(testClassFile, otherMethodName)) {
             return false;
         }
-        return isIncluded(testClassFile, methodName) || isIncluded(testClassFile, otherMethodName);
+        if (isIncluded(testClassFile, methodName)
+                || otherMethodName != null && isIncluded(testClassFile, otherMethodName)) {
+            return true;
+        }
+        for (int i = 0; i < enclosingClassFiles.size(); i++) {
+            if (isIncludedWithoutMethod(enclosingClassFiles.get(i))
+                    && !isAnyExcluded(enclosingClassFiles.subList(i, enclosingClassFiles.size()))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean isIncludedWithoutMethod(String testClassFile) {
+        for (ResolvedTest filter : getIncludedPatterns()) {
+            if (filter.hasTestClassPattern()
+                    && !filter.hasTestMethodPattern()
+                    && filter.matchAsInclusive(testClassFile, null)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean isAnyExcluded(List<String> testClassFiles) {
+        for (String testClassFile : testClassFiles) {
+            if (isExcluded(testClassFile, null)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private boolean isIncluded(String testClassFile, String methodName) {

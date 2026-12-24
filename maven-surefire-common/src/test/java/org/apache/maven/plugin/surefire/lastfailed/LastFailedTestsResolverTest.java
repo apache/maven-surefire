@@ -174,18 +174,22 @@ class LastFailedTestsResolverTest {
     }
 
     @Test
-    void leavesNestedFailuresOutWhenTheTestParameterNamesMethods() throws IOException {
+    void keepsNestedFailuresWhenTheTestParameterNamesMethodsOfOtherClasses() throws IOException {
         report("pkg.FooTest", failed("pkg.FooTest$Inner", "m"), error("pkg.FooTest$Other", "initializationError"));
         report("pkg.BarTest", failed("pkg.BarTest", "x"));
         List<String> scannedClasses = asList("pkg.FooTest", "pkg.BarTest");
 
-        // once a method is named, the fork checks each test by its own class: FooTest#m doesn't take in
-        // FooTest$Inner#m, and FooTest,BarTest#x runs nothing of the nested classes of FooTest
-        assertThat(resolve(scannedClasses, new TestListResolver("FooTest#m")).getSelection())
-                .isEqualTo(Selection.NOTHING);
+        // the fork's method filter takes in the nested classes of FooTest, as -Dtest=FooTest does
         assertThat(resolve(scannedClasses, new TestListResolver("FooTest,BarTest#x"))
                         .getTests())
-                .isEqualTo("pkg.BarTest#x");
+                .isEqualTo("pkg.FooTest$Other,pkg.BarTest#x,pkg.FooTest$Inner#m");
+        // FooTest#m names a method of FooTest only, the nested classes are not part of it
+        assertThat(resolve(scannedClasses, new TestListResolver("FooTest#m")).getSelection())
+                .isEqualTo(Selection.NOTHING);
+        // an exclude of the nested class wins
+        assertThat(resolve(scannedClasses, new TestListResolver("FooTest,!FooTest$Inner,BarTest#x"))
+                        .getTests())
+                .isEqualTo("pkg.FooTest$Other,pkg.BarTest#x,!FooTest$Inner");
     }
 
     @Test
@@ -301,10 +305,11 @@ class LastFailedTestsResolverTest {
         TestListResolver filter = new TestListResolver(result.getTests());
         assertThat(filter.shouldRun("pkg/FooTest$Other.class", "y")).isFalse();
 
-        // with a method in -Dtest the nested classes of FooTest didn't run in the first place
+        // with a method in -Dtest for another class, FooTest still runs with its nested classes. Naming
+        // FooTest$Inner#m as well is not needed then, but it does no harm.
         assertThat(resolve(scannedClasses, new TestListResolver("FooTest,BarTest#x"))
                         .getTests())
-                .isEqualTo("pkg.FooTest,pkg.BarTest#x");
+                .isEqualTo("pkg.FooTest,pkg.BarTest#x,pkg.FooTest$Inner#m");
     }
 
     @Test
