@@ -72,6 +72,7 @@ import org.apache.maven.surefire.api.provider.SurefireProvider;
 import org.apache.maven.surefire.api.report.StackTraceWriter;
 import org.apache.maven.surefire.api.suite.RunResult;
 import org.apache.maven.surefire.api.util.DefaultScanResult;
+import org.apache.maven.surefire.api.util.SurefireReflectionException;
 import org.apache.maven.surefire.api.util.TempFileManager;
 import org.apache.maven.surefire.booter.AbstractPathConfiguration;
 import org.apache.maven.surefire.booter.PropertiesWrapper;
@@ -849,6 +850,9 @@ public class ForkStarter {
                     e);
         } catch (SurefireExecutionException e) {
             throw new SurefireBooterForkException("Unable to create classloader to find test suites", e);
+        } catch (SurefireReflectionException e) {
+            // Failsafe only records this type for its verify goal, so post-integration-test still runs
+            throw new SurefireBooterForkException("Unable to list the tests to run: " + e.getMessage(), e.getCause());
         }
     }
 
