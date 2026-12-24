@@ -60,7 +60,7 @@
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-resources-plugin</artifactId>
         <executions>
-          <!-- stands for the step that stops what the integration tests needed -->
+          <!-- pretends to stop a server; the test checks that it runs -->
           <execution>
             <id>stop-server</id>
             <phase>post-integration-test</phase>
