@@ -25,6 +25,7 @@ import static org.apache.maven.surefire.api.testset.ResolvedTest.Type.METHOD;
 import static org.apache.maven.surefire.api.testset.ResolvedTest.fromFullyQualifiedClass;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -107,6 +108,42 @@ public class ResolvedTestTest {
         ResolvedTest test = new ResolvedTest(CLASS, "dev/aspectj/*", false);
         assertTrue(test.matchAsInclusive("dev/aspectj/MyTest.class", null));
         assertFalse(test.matchAsInclusive("dev/aspectj.class", null));
+    }
+
+    @Test
+    public void testDottedAndSlashPackageWildcardsAreNotEqual() {
+        ResolvedTest dotted = new ResolvedTest(CLASS, "dev.aspectj.*", false);
+        ResolvedTest slash = new ResolvedTest(CLASS, "dev/aspectj/*", false);
+        assertNotEquals(dotted, slash);
+        assertNotEquals(slash, dotted);
+        assertEquals(dotted, new ResolvedTest(CLASS, "dev.aspectj.*", false));
+        assertEquals(dotted.hashCode(), new ResolvedTest(CLASS, "dev.aspectj.*", false).hashCode());
+    }
+
+    @Test
+    public void testFileNamePatternIsNotPackageWildcard() {
+        assertEquals("test*.*", fromFullyQualifiedClass("test*.*"));
+        assertEquals("tes?.*", fromFullyQualifiedClass("tes?.*"));
+        assertEquals("com\\foo\\*.*", fromFullyQualifiedClass("com\\foo\\*.*"));
+        assertEquals(".*", fromFullyQualifiedClass(".*"));
+
+        ResolvedTest test = new ResolvedTest(CLASS, "test*.*", false);
+        assertTrue(test.matchAsExclusive("org/acme/testLowerTest.class", null));
+        assertFalse(test.matchAsExclusive("org/acme/testing/AlphaTest.class", null));
+    }
+
+    @Test
+    public void testPackageWildcardWithCaselessName() {
+        assertEquals("com/example/_123name/*", fromFullyQualifiedClass("com.example._123name.*"));
+        // Georgian letters, lowercase only since JDK 11
+        assertEquals("com/example/\u10e2\u10d4/*", fromFullyQualifiedClass("com.example.\u10e2\u10d4.*"));
+    }
+
+    @Test
+    public void testLowercaseClassWildcardWithMethodStillMatchesTheClassItself() {
+        ResolvedTest test = new ResolvedTest("org.example.lowerTest.*", "testOk", false);
+        assertTrue(test.matchAsInclusive("org/example/lowerTest.class", "testOk"));
+        assertFalse(test.matchAsInclusive("org/example/lowerTest.class", "testOther"));
     }
 
     @Test

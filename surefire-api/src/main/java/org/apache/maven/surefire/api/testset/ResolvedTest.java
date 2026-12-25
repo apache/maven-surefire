@@ -198,7 +198,8 @@ public final class ResolvedTest {
 
         ResolvedTest that = (ResolvedTest) o;
 
-        return (classPattern == null ? that.classPattern == null : classPattern.equals(that.classPattern))
+        return ambiguousPackageWildcard == that.ambiguousPackageWildcard
+                && (classPattern == null ? that.classPattern == null : classPattern.equals(that.classPattern))
                 && (methodPattern == null ? that.methodPattern == null : methodPattern.equals(that.methodPattern));
     }
 
@@ -206,6 +207,7 @@ public final class ResolvedTest {
     public int hashCode() {
         int result = classPattern != null ? classPattern.hashCode() : 0;
         result = 31 * result + (methodPattern != null ? methodPattern.hashCode() : 0);
+        result = 31 * result + (ambiguousPackageWildcard ? 1 : 0);
         return result;
     }
 
@@ -324,35 +326,32 @@ public final class ResolvedTest {
     }
 
     /**
-     * Tells whether the name in front of a trailing {@code .*} wildcard, e.g. {@code another.package}
-     * in {@code another.package.*} or {@code dev} in {@code dev.*}, denotes a package rather than a
-     * class. The dot notation does not distinguish the two: {@code my.pkg.MyTest.*} means "class
-     * MyTest and its nested classes" while {@code another.package.*} means "every class in this
-     * package", and only the last segment tells them apart. By Java naming convention a package name
-     * starts with a lowercase letter and a class name starts with an uppercase letter, so that
-     * convention is used to resolve the ambiguity, consistent with the {@code another.package.*}
-     * example from the plugin documentation. This is only a best guess: {@link ClassMatcher} also
-     * matches the legacy class-file interpretation alongside the package one, so a class name that
-     * violates the convention still matches itself.
+     * Guesses whether the name before a trailing {@code .*} is a package or a class. The dot notation looks the
+     * same for both: {@code my.pkg.MyTest.*} is the class MyTest itself, {@code another.package.*} is every class
+     * in that package. We follow the Java naming convention: only class names start with an uppercase letter.
      *
-     * @param dottedName dotted name with the trailing {@code .*} wildcard already stripped
-     * @return {@code true} if the last segment of {@code dottedName} looks like a package name
+     * @param dottedName name without the trailing {@code .*}
+     * @return {@code true} if the last part of the name looks like a package
      */
     private static boolean isPackageName(String dottedName) {
-        String lastSegment = dottedName.substring(dottedName.lastIndexOf('.') + 1);
-        return !lastSegment.isEmpty() && Character.isLowerCase(lastSegment.charAt(0));
+        int lastDot = dottedName.lastIndexOf('.');
+        // test*.* is a file name pattern, and com\foo\*.* is a Windows path
+        boolean isFileNamePattern = lastDot == -1 && StringUtils.containsAny(dottedName, '*', '?');
+        if (isFileNamePattern || dottedName.indexOf('\\') != -1 || lastDot == dottedName.length() - 1) {
+            return false;
+        }
+        // not isLowerCase: names like _123name have no case, and JDKs disagree on some alphabets
+        int first = dottedName.codePointAt(lastDot + 1);
+        return Character.isJavaIdentifierStart(first) && !Character.isUpperCase(first);
     }
 
     /**
-     * Tells whether {@code s} is the kind of dotted, slash-free, trailing-{@code .*} pattern that
-     * {@link #fromFullyQualifiedClass(String)} resolves as a package name by naming convention (see
-     * {@link #isPackageName(String)}. {@link ClassMatcher} only adds the legacy single-class-file fallback
-     * match for patterns matching this description; a pattern the caller already wrote with a {@code /}
-     * (e.g. {@code some/pkg/*}) is unambiguous and must not also match that legacy, dot-based interpretation.
+     * Tells whether the pattern was read as a package only because of its name, see {@link #isPackageName(String)}.
+     * Such a pattern also matches a class with that name. A pattern written with a slash is never ambiguous.
      *
-     * @param s       the raw class pattern as given to the constructor, before any reformatting
-     * @param isRegex {@code true} if {@code s} is a regex, which is never ambiguous in this sense
-     * @return {@code true} if {@code s} is an ambiguous dotted package wildcard
+     * @param s       class pattern as the user wrote it
+     * @param isRegex {@code true} if the pattern is a regex
+     * @return {@code true} if the pattern could mean a package or a class
      */
     private static boolean isAmbiguousPackageWildcard(String s, boolean isRegex) {
         if (isRegex) {
@@ -397,10 +396,7 @@ public final class ResolvedTest {
             }
 
             if (ResolvedTest.this.ambiguousPackageWildcard) {
-                // The source pattern was ambiguous between a package and a class name (see
-                // isPackageName); also match the legacy single-class-file interpretation, so a class
-                // whose name happens to start with a lowercase letter still matches itself. A pattern
-                // the caller already wrote with a slash is unambiguous and never reaches this branch.
+                // could also be a class with a lowercase name, so match that too
                 String packagePostfix = WILDCARD_PACKAGE_POSTFIX.replace('/', separatorChar);
                 String legacyClassPattern = classPattern.substring(0, classPattern.length() - packagePostfix.length())
                         + WILDCARD_FILENAME_POSTFIX;

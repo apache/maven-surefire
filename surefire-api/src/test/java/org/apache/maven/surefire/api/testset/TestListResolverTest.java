@@ -264,6 +264,24 @@ public class TestListResolverTest {
     }
 
     @Test
+    public void testDottedPackageWildcardAsExclude() {
+        TestListResolver resolver = new TestListResolver("!dev.aspectj.*");
+        assertFalse(resolver.shouldRun("dev/aspectj/MyTest.class", null));
+        assertFalse(resolver.shouldRun("org/dev/aspectj/MyTest.class", null));
+        assertFalse(resolver.shouldRun("dev/aspectj.class", null));
+        assertTrue(resolver.shouldRun("dev/aspectj/sub/MyTest.class", null));
+        assertTrue(resolver.shouldRun("other/MyTest.class", null));
+    }
+
+    @Test
+    public void testDottedAndSlashPackageWildcardsInAnyOrder() {
+        assertTrue(new TestListResolver("dev/aspectj/*,dev.aspectj.*").shouldRun("dev/aspectj.class", null));
+        assertTrue(new TestListResolver("dev.aspectj.*,dev/aspectj/*").shouldRun("dev/aspectj.class", null));
+        assertFalse(new TestListResolver("!dev/aspectj/*,!dev.aspectj.*").shouldRun("dev/aspectj.class", null));
+        assertFalse(new TestListResolver("!dev.aspectj.*,!dev/aspectj/*").shouldRun("dev/aspectj.class", null));
+    }
+
+    @Test
     public void testBrokenPatternThrowsException() {
         Collection<String> included = emptySet();
         Collection<String> excluded = asList("BasicTest, !**/TestTwo, **/TestThree.java");
