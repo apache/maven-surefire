@@ -55,7 +55,11 @@ public final class ResolvedTest {
 
     private static final String WILDCARD_FILENAME_POSTFIX = ".*";
 
+    private static final String WILDCARD_PACKAGE_POSTFIX = "/*";
+
     private final String classPattern;
+
+    private final boolean ambiguousPackageWildcard;
 
     private final String methodPattern;
 
@@ -93,6 +97,7 @@ public final class ResolvedTest {
         }
 
         this.classPattern = reformatClassPattern(classPattern, isRegex);
+        this.ambiguousPackageWildcard = isAmbiguousPackageWildcard(classPattern, isRegex);
         this.methodPattern = methodPattern;
         isRegexTestClassPattern = isRegex;
         isRegexTestMethodPattern = isRegex;
@@ -114,6 +119,7 @@ public final class ResolvedTest {
             pattern = wrapRegex(pattern);
         }
         classPattern = isClass ? reformatClassPattern(pattern, isRegex) : null;
+        ambiguousPackageWildcard = isClass && isAmbiguousPackageWildcard(pattern, isRegex);
         methodPattern = !isClass ? pattern : null;
         isRegexTestClassPattern = isRegex && isClass;
         isRegexTestMethodPattern = isRegex && !isClass;
@@ -192,7 +198,8 @@ public final class ResolvedTest {
 
         ResolvedTest that = (ResolvedTest) o;
 
-        return (classPattern == null ? that.classPattern == null : classPattern.equals(that.classPattern))
+        return ambiguousPackageWildcard == that.ambiguousPackageWildcard
+                && (classPattern == null ? that.classPattern == null : classPattern.equals(that.classPattern))
                 && (methodPattern == null ? that.methodPattern == null : methodPattern.equals(that.methodPattern));
     }
 
@@ -200,6 +207,7 @@ public final class ResolvedTest {
     public int hashCode() {
         int result = classPattern != null ? classPattern.hashCode() : 0;
         result = 31 * result + (methodPattern != null ? methodPattern.hashCode() : 0);
+        result = 31 * result + (ambiguousPackageWildcard ? 1 : 0);
         return result;
     }
 
@@ -307,13 +315,58 @@ public final class ResolvedTest {
         } else if (!cls.contains("/")) {
             if (cls.endsWith(WILDCARD_FILENAME_POSTFIX)) {
                 String clsName = cls.substring(0, cls.length() - WILDCARD_FILENAME_POSTFIX.length());
-                return clsName.contains(".") ? clsName.replace('.', '/') + WILDCARD_FILENAME_POSTFIX : cls;
+                String path = clsName.replace('.', '/');
+                return isPackageName(clsName) ? path + WILDCARD_PACKAGE_POSTFIX : path + WILDCARD_FILENAME_POSTFIX;
             } else {
                 return cls.replace('.', '/');
             }
         } else {
             return cls;
         }
+    }
+
+    /**
+     * Guesses whether the name before a trailing {@code .*} is a package or a class. The dot notation looks the
+     * same for both: {@code my.pkg.MyTest.*} is the class MyTest itself, {@code another.package.*} is every class
+     * in that package. We follow the Java naming convention: only class names start with an uppercase letter.
+     *
+     * @param dottedName name without the trailing {@code .*}
+     * @return {@code true} if the last part of the name looks like a package
+     */
+    private static boolean isPackageName(String dottedName) {
+        int lastDot = dottedName.lastIndexOf('.');
+        // test*.* is a file name pattern, and com\foo\*.* is a Windows path
+        boolean isFileNamePattern = lastDot == -1 && StringUtils.containsAny(dottedName, '*', '?');
+        if (isFileNamePattern || dottedName.indexOf('\\') != -1 || lastDot == dottedName.length() - 1) {
+            return false;
+        }
+        // dev.aspectj.**.* is the package and everything below it
+        if (dottedName.endsWith(".**")) {
+            return true;
+        }
+        // not isLowerCase: names like _123name have no case, and JDKs disagree on some alphabets
+        int first = dottedName.codePointAt(lastDot + 1);
+        return Character.isJavaIdentifierStart(first) && !Character.isUpperCase(first);
+    }
+
+    /**
+     * Tells whether the pattern was read as a package only because of its name, see {@link #isPackageName(String)}.
+     * Such a pattern also matches a class with that name. A pattern written with a slash is never ambiguous.
+     *
+     * @param s       class pattern as the user wrote it
+     * @param isRegex {@code true} if the pattern is a regex
+     * @return {@code true} if the pattern could mean a package or a class
+     */
+    private static boolean isAmbiguousPackageWildcard(String s, boolean isRegex) {
+        if (isRegex) {
+            return false;
+        }
+        String path = convertToPath(s);
+        if (path == null || path.contains("/") || !path.endsWith(WILDCARD_FILENAME_POSTFIX)) {
+            return false;
+        }
+        String clsName = path.substring(0, path.length() - WILDCARD_FILENAME_POSTFIX.length());
+        return isPackageName(clsName);
     }
 
     private final class ClassMatcher {
@@ -346,7 +399,14 @@ public final class ResolvedTest {
                 classPattern = classPattern.replace('/', separatorChar);
             }
 
-            if (classPattern.endsWith(WILDCARD_FILENAME_POSTFIX) || classPattern.endsWith(CLASS_FILE_EXTENSION)) {
+            if (ResolvedTest.this.ambiguousPackageWildcard) {
+                // could also be a class with a lowercase name, so match that too
+                String packagePostfix = WILDCARD_PACKAGE_POSTFIX.replace('/', separatorChar);
+                String legacyClassPattern = classPattern.substring(0, classPattern.length() - packagePostfix.length())
+                        + WILDCARD_FILENAME_POSTFIX;
+                return of(classPattern, legacyClassPattern).matches(testClassFile, true);
+            } else if (classPattern.endsWith(WILDCARD_FILENAME_POSTFIX)
+                    || classPattern.endsWith(CLASS_FILE_EXTENSION)) {
                 return of(classPattern).matches(testClassFile, true);
             } else {
                 String[] classPatterns = {classPattern + CLASS_FILE_EXTENSION, classPattern};
