@@ -295,7 +295,7 @@ public final class TestSuiteXmlParser extends DefaultHandler {
         return valid;
     }
 
-    static boolean isBlank(String s) {
+    private static boolean isBlank(String s) {
         return s == null || s.chars().allMatch(Character::isWhitespace);
     }
 

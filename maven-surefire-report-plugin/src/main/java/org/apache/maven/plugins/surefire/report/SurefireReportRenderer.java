@@ -270,7 +270,7 @@ public class SurefireReportRenderer extends AbstractMavenReportRenderer {
         if (suite.getNumberOfErrors() > 0) {
             sinkIcon("error");
         } else if (suite.getNumberOfFailures() > 0) {
-            sinkIcon("junit.framework");
+            sinkIcon("failure");
         } else if (suite.getNumberOfSkipped() > 0) {
             sinkIcon("skipped");
         } else {
@@ -352,10 +352,10 @@ public class SurefireReportRenderer extends AbstractMavenReportRenderer {
 
         sink.tableCell();
 
-        if (testCase.getFailureType() != null) {
+        if (!testCase.isSuccessful()) {
             sink.link("#" + toHtmlId(testCase.getFullName()));
 
-            sinkIcon(testCase.getFailureType());
+            sinkIcon(statusOf(testCase));
 
             sink.link_();
         } else {
@@ -469,9 +469,7 @@ public class SurefireReportRenderer extends AbstractMavenReportRenderer {
 
             sink.tableCell();
 
-            String type = testCase.getFailureType();
-
-            sinkIcon(type);
+            sinkIcon(statusOf(testCase));
 
             sink.tableCell_();
 
@@ -479,6 +477,7 @@ public class SurefireReportRenderer extends AbstractMavenReportRenderer {
 
             sink.tableRow_();
 
+            String type = testCase.getFailureType();
             String message = testCase.getFailureMessage();
 
             sink.tableRow();
@@ -487,8 +486,11 @@ public class SurefireReportRenderer extends AbstractMavenReportRenderer {
 
             sink.tableCell();
 
+            if (type != null) {
+                message = message == null ? type : type + ": " + message;
+            }
             // This shall not be subject to #linkPatternedText()
-            text(message == null ? type : type + ": " + message);
+            text(message);
 
             sink.tableCell_();
 
@@ -593,16 +595,18 @@ public class SurefireReportRenderer extends AbstractMavenReportRenderer {
         return testCase.hasError() ? "-error" : "-failure";
     }
 
-    private void sinkIcon(String type) {
-        if (type.startsWith("junit.framework")) {
-            sink.text(getI18nString("surefire", "label.status.failure"));
-        } else if ("skipped".equals(type)) {
-            sink.text(getI18nString("surefire", "label.status.skipped"));
-        } else if (type.startsWith("success")) {
-            sink.text(getI18nString("surefire", "label.status.success"));
-        } else {
-            sink.text(getI18nString("surefire", "label.status.error"));
+    /**
+     * The status comes from the report, not from the exception type.
+     */
+    private static String statusOf(ReportTestCase testCase) {
+        if (testCase.hasError()) {
+            return "error";
         }
+        return testCase.hasFailure() ? "failure" : "skipped";
+    }
+
+    private void sinkIcon(String status) {
+        sink.text(getI18nString("surefire", "label.status." + status));
     }
 
     private void sinkCellAnchor(String text, String anchor) {
