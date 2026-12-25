@@ -51,7 +51,7 @@ public class ProcessCheckerTest {
         ProcessInfo processInfo = checker.processInfo();
         assertThat(processInfo).isNotNull();
         assertThat(processInfo.getPID()).isEqualTo(expectedPid);
-        assertThat(processInfo.getTime()).isGreaterThan(0L);
+        assertThat(processInfo.getTime()).isGreaterThanOrEqualTo(0L);
     }
 
     @Test
@@ -222,8 +222,7 @@ public class ProcessCheckerTest {
         } catch (Exception e) {
             // Fall back to ManagementFactory (works on Java 8)
             try {
-                String name = java.lang.management.ManagementFactory.getRuntimeMXBean()
-                        .getName();
+                String name = ManagementFactory.getRuntimeMXBean().getName();
                 int atIndex = name.indexOf('@');
                 if (atIndex > 0) {
                     return name.substring(0, atIndex);

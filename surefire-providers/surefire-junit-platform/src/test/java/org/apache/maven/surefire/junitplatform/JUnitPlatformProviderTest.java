@@ -53,6 +53,10 @@ import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
+import org.junit.jupiter.engine.JupiterTestEngine;
 import org.junit.platform.engine.TestDescriptor;
 import org.junit.platform.engine.TestExecutionResult;
 import org.junit.platform.engine.UniqueId;
@@ -86,8 +90,11 @@ import static org.apache.maven.surefire.api.booter.ProviderParameterNames.EXCLUD
 import static org.apache.maven.surefire.api.booter.ProviderParameterNames.GROUPS_PROP;
 import static org.apache.maven.surefire.api.booter.ProviderParameterNames.INCLUDES_SCAN_LIST;
 import static org.apache.maven.surefire.api.booter.ProviderParameterNames.INCLUDE_JUNIT5_ENGINES_PROP;
+import static org.apache.maven.surefire.api.booter.ProviderParameterNames.JUNIT4_ONLY_DETECTED;
 import static org.apache.maven.surefire.api.report.RunMode.NORMAL_RUN;
+import static org.apache.maven.surefire.junitplatform.JUnitPlatformProvider.CLASS_ORDER_DEFAULT;
 import static org.apache.maven.surefire.junitplatform.JUnitPlatformProvider.CONFIGURATION_PARAMETERS;
+import static org.apache.maven.surefire.junitplatform.JUnitPlatformProvider.METHOD_ORDER_DEFAULT;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -112,6 +119,8 @@ import static org.mockito.Mockito.withSettings;
  *
  * @since 2.22.0
  */
+// some tests set JVM-wide system properties that other test classes would see
+@Isolated
 public class JUnitPlatformProviderTest {
     @Test
     public void shouldPassSurefireRandomSeedToJupiter() {
@@ -123,8 +132,11 @@ public class JUnitPlatformProviderTest {
 
         JUnitPlatformProvider provider = new JUnitPlatformProvider(providerParameters);
 
+        // DefaultRunOrderCalculator already shuffled the classes, so Jupiter's class orderer must stay unset (#3544)
         assertThat(provider.getConfigurationParameters())
-                .containsEntry("junit.jupiter.execution.order.random.seed", "1234");
+                .containsEntry("junit.jupiter.execution.order.random.seed", "1234")
+                .containsEntry(METHOD_ORDER_DEFAULT, "org.junit.jupiter.api.MethodOrderer$Random")
+                .doesNotContainKey(CLASS_ORDER_DEFAULT);
     }
 
     @Test
@@ -140,6 +152,52 @@ public class JUnitPlatformProviderTest {
 
         assertThat(provider.getConfigurationParameters())
                 .containsEntry("junit.jupiter.execution.order.random.seed", "5678");
+    }
+
+    @Test
+    public void runOrderShouldSetBothOrderersWhenNoneIsConfigured() {
+        ProviderParameters providerParameters = providerParametersMock();
+        when(providerParameters.getProviderProperties()).thenReturn(singletonMap("runOrder", "alphabetical"));
+
+        JUnitPlatformProvider provider = new JUnitPlatformProvider(providerParameters);
+
+        assertThat(provider.getConfigurationParameters())
+                .containsEntry(METHOD_ORDER_DEFAULT, "org.junit.jupiter.api.MethodOrderer$MethodName")
+                .containsEntry(CLASS_ORDER_DEFAULT, "org.junit.jupiter.api.ClassOrderer$ClassName");
+    }
+
+    @Test
+    public void runOrderShouldKeepClassOrdererFromConfigurationParameters() {
+        Map<String, String> providerProperties = new HashMap<>();
+        providerProperties.put("runOrder", "alphabetical");
+        providerProperties.put(CONFIGURATION_PARAMETERS, CLASS_ORDER_DEFAULT + "=com.acme.MyOrderer");
+        ProviderParameters providerParameters = providerParametersMock();
+        when(providerParameters.getProviderProperties()).thenReturn(providerProperties);
+
+        JUnitPlatformProvider provider = new JUnitPlatformProvider(providerParameters);
+
+        assertThat(provider.getConfigurationParameters())
+                .containsEntry(CLASS_ORDER_DEFAULT, "com.acme.MyOrderer")
+                .containsEntry(METHOD_ORDER_DEFAULT, "org.junit.jupiter.api.MethodOrderer$MethodName");
+    }
+
+    @Test
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
+    public void runOrderShouldKeepClassOrdererFromSystemProperty() {
+        ProviderParameters providerParameters = providerParametersMock();
+        when(providerParameters.getProviderProperties()).thenReturn(singletonMap("runOrder", "alphabetical"));
+
+        System.setProperty(CLASS_ORDER_DEFAULT, "com.acme.MyOrderer");
+        try {
+            JUnitPlatformProvider provider = new JUnitPlatformProvider(providerParameters);
+
+            // left out, so JUnit uses the system property
+            assertThat(provider.getConfigurationParameters())
+                    .doesNotContainKey(CLASS_ORDER_DEFAULT)
+                    .containsEntry(METHOD_ORDER_DEFAULT, "org.junit.jupiter.api.MethodOrderer$MethodName");
+        } finally {
+            System.clearProperty(CLASS_ORDER_DEFAULT);
+        }
     }
 
     @Test
@@ -328,6 +386,97 @@ public class JUnitPlatformProviderTest {
         assertEquals(TestClass1.TESTS_SUCCEEDED + TestClass2.TESTS_SUCCEEDED, summary.getTestsSucceededCount());
         assertEquals(TestClass1.TESTS_ABORTED + TestClass2.TESTS_ABORTED, summary.getTestsAbortedCount());
         assertEquals(TestClass1.TESTS_FAILED + TestClass2.TESTS_FAILED, summary.getTestsFailedCount());
+    }
+
+    @Test
+    public void junit4OnlyProjectRunsOneTestClassPerLaunch() throws Exception {
+        ProviderParameters parameters = providerParametersMock();
+        when(parameters.getProviderProperties()).thenReturn(singletonMap(JUNIT4_ONLY_DETECTED, "true"));
+        TestPlanSummaryListener executionListener = new TestPlanSummaryListener();
+        JUnitPlatformProvider provider =
+                new JUnitPlatformProvider(parameters, createLauncherSessionWithListeners(executionListener));
+
+        invokeProvider(provider, newTestsToRun(TestClass1.class, TestClass2.class));
+
+        assertThat(executionListener.summaries).hasSize(2);
+        assertEquals(TestClass1.TESTS_FOUND, executionListener.summaries.get(0).getTestsFoundCount());
+        assertEquals(TestClass2.TESTS_FOUND, executionListener.summaries.get(1).getTestsFoundCount());
+    }
+
+    @Test
+    public void junit4OnlyProjectRunningClassesInParallelKeepsOneLaunch() throws Exception {
+        Map<String, String> properties = new HashMap<>();
+        properties.put(JUNIT4_ONLY_DETECTED, "true");
+        properties.put("junit.vintage.execution.parallel.enabled", "true");
+        properties.put("junit.vintage.execution.parallel.classes", "true");
+        ProviderParameters parameters = providerParametersMock();
+        when(parameters.getProviderProperties()).thenReturn(properties);
+        TestPlanSummaryListener executionListener = new TestPlanSummaryListener();
+        JUnitPlatformProvider provider =
+                new JUnitPlatformProvider(parameters, createLauncherSessionWithListeners(executionListener));
+
+        invokeProvider(provider, newTestsToRun(TestClass1.class, TestClass2.class));
+
+        assertThat(executionListener.summaries).hasSize(1);
+        assertEquals(
+                TestClass1.TESTS_FOUND + TestClass2.TESTS_FOUND,
+                executionListener.summaries.get(0).getTestsFoundCount());
+    }
+
+    @Test
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
+    public void junit4OnlyProjectRunningClassesInParallelFromSystemPropertiesKeepsOneLaunch() throws Exception {
+        ProviderParameters parameters = providerParametersMock();
+        when(parameters.getProviderProperties()).thenReturn(singletonMap(JUNIT4_ONLY_DETECTED, "true"));
+
+        assertThat(launchesWithVintageParallelClassesSystemProperties(parameters))
+                .hasSize(1);
+    }
+
+    @Test
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
+    public void junit4OnlyProjectKeepsParallelDisabledInPomOverSystemProperties() throws Exception {
+        Map<String, String> properties = new HashMap<>();
+        properties.put(JUNIT4_ONLY_DETECTED, "true");
+        properties.put(CONFIGURATION_PARAMETERS, "junit.vintage.execution.parallel.enabled=false");
+        ProviderParameters parameters = providerParametersMock();
+        when(parameters.getProviderProperties()).thenReturn(properties);
+
+        assertThat(launchesWithVintageParallelClassesSystemProperties(parameters))
+                .hasSize(2);
+    }
+
+    // system properties are read the same way as junit-platform.properties
+    private List<TestExecutionSummary> launchesWithVintageParallelClassesSystemProperties(ProviderParameters parameters)
+            throws Exception {
+        TestPlanSummaryListener executionListener = new TestPlanSummaryListener();
+        JUnitPlatformProvider provider =
+                new JUnitPlatformProvider(parameters, createLauncherSessionWithListeners(executionListener));
+        System.setProperty("junit.vintage.execution.parallel.enabled", "true");
+        System.setProperty("junit.vintage.execution.parallel.classes", "true");
+        try {
+            invokeProvider(provider, newTestsToRun(TestClass1.class, TestClass2.class));
+        } finally {
+            System.clearProperty("junit.vintage.execution.parallel.enabled");
+            System.clearProperty("junit.vintage.execution.parallel.classes");
+        }
+        return executionListener.summaries;
+    }
+
+    @Test
+    public void junit4OnlyProjectRerunsFailingTestsAfterTheLastClass() throws Exception {
+        ProviderParameters parameters = providerParametersMock();
+        when(parameters.getProviderProperties()).thenReturn(singletonMap(JUNIT4_ONLY_DETECTED, "true"));
+        when(parameters.getTestRequest().getRerunFailingTestsCount()).thenReturn(1);
+        TestPlanSummaryListener executionListener = new TestPlanSummaryListener();
+        JUnitPlatformProvider provider =
+                new JUnitPlatformProvider(parameters, createLauncherSessionWithListeners(executionListener));
+
+        invokeProvider(provider, newTestsToRun(TestClass1.class, TestClass2.class));
+
+        assertThat(executionListener.summaries).hasSize(3);
+        TestExecutionSummary rerun = executionListener.summaries.get(2);
+        assertEquals(TestClass1.TESTS_FAILED + TestClass2.TESTS_FAILED, rerun.getTestsFoundCount());
     }
 
     @Test
@@ -698,6 +847,73 @@ public class JUnitPlatformProviderTest {
     }
 
     @Test
+    public void looksUpEnclosingClassesOnlyWhenAClassIsRejectedByThePatterns() {
+        String nestedClassName = NestingTest.Level1NestedTest.class.getName();
+        List<String> loadedClassNames = new ArrayList<>();
+        ClassLoader recordingClassLoader = new ClassLoader(JUnitPlatformProviderTest.class.getClassLoader()) {
+            @Override
+            public Class<?> loadClass(String name) throws ClassNotFoundException {
+                loadedClassNames.add(name);
+                return super.loadClass(name);
+            }
+        };
+
+        ClassNameFilter filter = scanListFilter(
+                singletonMap(INCLUDES_SCAN_LIST, nestedClassName),
+                recordingClassLoader,
+                NestingTest.Level1NestedTest.class);
+
+        assertTrue(filter.apply(nestedClassName).included());
+        assertThat(loadedClassNames).doesNotContain(nestedClassName);
+
+        assertTrue(filter.apply(NestingTest.class.getName()).included());
+        assertThat(loadedClassNames).contains(nestedClassName);
+    }
+
+    @Test
+    public void includesEnclosingClassWhenTheScannedClassCannotBeInspected() {
+        String nestedClassName = NestingTest.Level1NestedTest.class.getName();
+        ClassLoader failingClassLoader = new ClassLoader(JUnitPlatformProviderTest.class.getClassLoader()) {
+            @Override
+            public Class<?> loadClass(String name) throws ClassNotFoundException {
+                if (name.equals(nestedClassName)) {
+                    throw new IllegalAccessError("failed to access a class from " + name);
+                }
+                return super.loadClass(name);
+            }
+        };
+
+        ClassNameFilter filter = scanListFilter(
+                singletonMap(INCLUDES_SCAN_LIST, nestedClassName),
+                failingClassLoader,
+                NestingTest.Level1NestedTest.class);
+
+        assertTrue(filter.apply(NestingTest.class.getName()).included());
+        assertFalse(filter.apply(LegalDollarClass.class.getName()).included());
+    }
+
+    /**
+     * On Java 8 and 11, {@code getEnclosingClass()} fails for some of these member classes, because their outer
+     * class lists a class in its {@code InnerClasses} that it is not allowed to access (#3511).
+     */
+    @Test
+    public void includesEnclosingClassWhenItsInnerClassesListAnInaccessibleClass() {
+        String includes = String.join(
+                ",",
+                OuterWithInaccessibleReference.First.class.getName(),
+                OuterWithInaccessibleReference.Second.class.getName(),
+                OuterWithInaccessibleReference.Third.class.getName());
+
+        ClassNameFilter filter = scanListFilter(
+                singletonMap(INCLUDES_SCAN_LIST, includes),
+                OuterWithInaccessibleReference.First.class,
+                OuterWithInaccessibleReference.Second.class,
+                OuterWithInaccessibleReference.Third.class);
+
+        assertTrue(filter.apply(OuterWithInaccessibleReference.class.getName()).included());
+    }
+
+    @Test
     public void appliesExcludePatternsOnTopOfIncludePatterns() {
         Map<String, String> scanList = new HashMap<>();
         scanList.put(INCLUDES_SCAN_LIST, "**/AlphaTestClass.java,**/BetaTestClass.java");
@@ -743,8 +959,14 @@ public class JUnitPlatformProviderTest {
      * @return the class name filter of the provider
      */
     private static ClassNameFilter scanListFilter(Map<String, String> scanListProperties, Class<?>... scannedClasses) {
+        return scanListFilter(scanListProperties, JUnitPlatformProviderTest.class.getClassLoader(), scannedClasses);
+    }
+
+    private static ClassNameFilter scanListFilter(
+            Map<String, String> scanListProperties, ClassLoader testClassLoader, Class<?>... scannedClasses) {
         ProviderParameters parameters = providerParametersMock(new TestListResolver(""), scannedClasses);
         when(parameters.getProviderProperties()).thenReturn(scanListProperties);
+        when(parameters.getTestClassLoader()).thenReturn(testClassLoader);
 
         JUnitPlatformProvider provider = new JUnitPlatformProvider(parameters);
 
@@ -1492,7 +1714,7 @@ public class JUnitPlatformProviderTest {
     private static LauncherSessionFactory spyingLauncherSessionFactory(
             List<LauncherSession> createdSessions, TestExecutionListener... listeners) {
         LauncherConfig launcherConfig =
-                LauncherConfig.builder().addTestExecutionListeners(listeners).build();
+                jupiterOnly().addTestExecutionListeners(listeners).build();
         return cancellationToken -> {
             LauncherSession session = spy(LauncherFactory.openSession(launcherConfig));
             createdSessions.add(session);
@@ -1505,10 +1727,15 @@ public class JUnitPlatformProviderTest {
     }
 
     private static LauncherSessionFactory launcherSessionConfig(UnaryOperator<LauncherConfig.Builder> configurer) {
-        LauncherConfig launcherConfig =
-                configurer.apply(LauncherConfig.builder()).build();
+        LauncherConfig launcherConfig = configurer.apply(jupiterOnly()).build();
         return cancellationToken ->
                 createLauncherSessionAdapter(LauncherFactory.openSession(launcherConfig), cancellationToken);
+    }
+
+    // The Surefire running this build adds the vintage engine because junit:junit is a test dependency.
+    // Only register Jupiter so that extra engine doesn't change the counts.
+    private static LauncherConfig.Builder jupiterOnly() {
+        return LauncherConfig.builder().enableTestEngineAutoRegistration(false).addTestEngines(new JupiterTestEngine());
     }
 
     private static LauncherSessionAdapter createLauncherSessionAdapter(

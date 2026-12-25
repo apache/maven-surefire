@@ -23,6 +23,7 @@ import javax.annotation.Nonnull;
 import java.io.Closeable;
 import java.io.File;
 import java.io.IOException;
+import java.nio.charset.Charset;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -45,8 +46,10 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.apache.maven.plugin.surefire.CommonReflector;
+import org.apache.maven.plugin.surefire.JdkAttributes;
 import org.apache.maven.plugin.surefire.StartupReportConfiguration;
 import org.apache.maven.plugin.surefire.SurefireProperties;
 import org.apache.maven.plugin.surefire.booterclient.lazytestprovider.AbstractCommandReader;
@@ -69,6 +72,8 @@ import org.apache.maven.surefire.api.provider.SurefireProvider;
 import org.apache.maven.surefire.api.report.StackTraceWriter;
 import org.apache.maven.surefire.api.suite.RunResult;
 import org.apache.maven.surefire.api.util.DefaultScanResult;
+import org.apache.maven.surefire.api.util.SurefireReflectionException;
+import org.apache.maven.surefire.api.util.TempFileManager;
 import org.apache.maven.surefire.booter.AbstractPathConfiguration;
 import org.apache.maven.surefire.booter.PropertiesWrapper;
 import org.apache.maven.surefire.booter.ProviderConfiguration;
@@ -93,6 +98,7 @@ import static java.lang.Thread.currentThread;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.util.Collections.addAll;
 import static java.util.UUID.randomUUID;
+import static java.util.concurrent.Executors.newCachedThreadPool;
 import static java.util.concurrent.Executors.newScheduledThreadPool;
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static java.util.concurrent.TimeUnit.SECONDS;
@@ -111,12 +117,12 @@ import static org.apache.maven.surefire.api.suite.RunResult.timeout;
 import static org.apache.maven.surefire.api.util.internal.ConcurrencyUtils.runIfZeroCountDown;
 import static org.apache.maven.surefire.api.util.internal.DaemonThreadFactory.newDaemonThread;
 import static org.apache.maven.surefire.api.util.internal.DaemonThreadFactory.newDaemonThreadFactory;
+import static org.apache.maven.surefire.api.util.internal.ShutdownHookUtils.addShutDownHook;
+import static org.apache.maven.surefire.api.util.internal.ShutdownHookUtils.removeShutdownHook;
 import static org.apache.maven.surefire.api.util.internal.StringUtils.NL;
 import static org.apache.maven.surefire.booter.SystemPropertyManager.writePropertiesFile;
-import static org.apache.maven.surefire.booter.SystemUtils.pidOf;
+import static org.apache.maven.surefire.booter.SystemUtils.forkedJvmPidOf;
 import static org.apache.maven.surefire.booter.SystemUtils.toJdkHomeFromJre;
-import static org.apache.maven.surefire.shared.utils.cli.ShutdownHookUtils.addShutDownHook;
-import static org.apache.maven.surefire.shared.utils.cli.ShutdownHookUtils.removeShutdownHook;
 
 /**
  * Starts the fork or runs in-process.
@@ -152,6 +158,8 @@ public class ForkStarter {
     private final ScheduledExecutorService pingThreadScheduler = createPingScheduler();
 
     private final ScheduledExecutorService timeoutCheckScheduler;
+
+    private final ExecutorService timeoutHandlerExecutor;
 
     private final Queue<ForkClient> currentForkClients;
 
@@ -275,6 +283,7 @@ public class ForkStarter {
         defaultReporterFactories = new ConcurrentLinkedQueue<>();
         currentForkClients = new ConcurrentLinkedQueue<>();
         timeoutCheckScheduler = createTimeoutCheckScheduler();
+        timeoutHandlerExecutor = createTimeoutHandlerExecutor();
         timeoutExtensionDispatcher = new TimeoutExtensionDispatcher(log);
         triggerTimeoutCheck();
     }
@@ -290,6 +299,7 @@ public class ForkStarter {
             reportMerger.close();
             pingThreadScheduler.shutdownNow();
             timeoutCheckScheduler.shutdownNow();
+            timeoutHandlerExecutor.shutdownNow();
             timeoutExtensionDispatcher.close();
             for (String line : logsAtEnd) {
                 log.warning(line);
@@ -549,6 +559,8 @@ public class ForkStarter {
         final File systPropsFile;
         final ForkChannel forkChannel;
         File dumpLogDir = replaceForkThreadsInPath(startupReportConfiguration.getReportsDirectory(), forkNumber);
+        // the files written for this fork, deleted when it ends, or right away if it can't start
+        List<File> forkFiles = new ArrayList<>();
         try {
             ForkNodeArguments forkNodeArguments = new ForkedNodeArg(
                     forkConfiguration.isDebug(),
@@ -574,6 +586,7 @@ public class ForkStarter {
                     forkNumber,
                     connectionString,
                     discoverTestsOutputFile);
+            forkFiles.add(surefireProperties);
 
             if (effectiveSystemProperties != null) {
                 SurefireProperties filteredProperties =
@@ -584,14 +597,23 @@ public class ForkStarter {
                         forkConfiguration.getTempDirectory(),
                         "surefire_" + SYSTEM_PROPERTIES_FILE_COUNTER.getAndIncrement(),
                         forkConfiguration.isDebug());
+                forkFiles.add(systPropsFile);
             } else {
                 systPropsFile = null;
             }
         } catch (IOException e) {
+            deleteForkFiles(forkFiles);
             throw new SurefireBooterForkException("Error creating properties files for forking", e);
         }
 
-        Commandline cli = forkConfiguration.createCommandLine(startupConfiguration, forkNumber, dumpLogDir);
+        Commandline cli;
+        try {
+            cli = forkConfiguration.createCommandLine(startupConfiguration, forkNumber, dumpLogDir);
+        } catch (SurefireBooterForkException | RuntimeException e) {
+            deleteForkFiles(forkFiles);
+            throw e;
+        }
+        forkFiles.forEach(cli::addTempFile);
 
         cli.createArg().setValue(tempDir);
         cli.createArg().setValue(DUMP_FILE_PREFIX + forkNumber);
@@ -613,11 +635,37 @@ public class ForkStarter {
         currentForkClients.add(forkClient);
         CountdownCloseable countdownCloseable =
                 new CountdownCloseable(eventConsumer, forkChannel.getCountdownCloseablePermits());
-        final ForkedProcessTimeoutContext[] timeoutContextHolder = new ForkedProcessTimeoutContext[1];
+        final AtomicReference<ForkedProcessTimeoutContext> timeoutContext = new AtomicReference<>();
         try (CommandlineExecutor exec = new CommandlineExecutor(cli, countdownCloseable)) {
             forkChannel.tryConnectToClient();
             CommandlineStreams streams = exec.execute();
             closer.addCloseable(streams);
+            forkChannel.setForkedProcess(exec.getProcess());
+
+            // set before the channel binds, which can block until the fork connects, so a hang there gets dumped too
+            if (timeoutExtensionDispatcher.hasExtensions() && forkedProcessTimeoutInSeconds > 0) {
+                Process process = exec.getProcess();
+                JdkAttributes jdk = forkConfiguration.getJdkForTests();
+                File javaExecutable = jdk == null ? null : jdk.getJvmExecutable();
+                forkClient.setTimeoutDetectedListener(() -> {
+                    // Find the PID now, the JVM may be a child of the shell Surefire started
+                    Long pid = forkedJvmPidOf(process, javaExecutable == null ? null : javaExecutable.getName());
+                    ForkedProcessTimeoutContext context = new DefaultForkedProcessTimeoutContext(
+                            pid == null ? -1L : pid,
+                            forkNumber,
+                            javaExecutable,
+                            startupReportConfiguration.getReportsDirectory(),
+                            forkedProcessTimeoutInSeconds,
+                            log,
+                            forkedProcessTimeoutExtensionContext);
+                    timeoutContext.set(context);
+                    timeoutExtensionDispatcher.fireTimeoutDetected(context);
+                });
+            }
+
+            if (forkedProcessTimeoutInSeconds > 0 && !waitsForDebugger(cli)) {
+                forkClient.forkStarted(currentTimeMillis());
+            }
 
             err = bindErrorStream(forkNumber, countdownCloseable, streams, forkClient.getConsoleOutputReceiver());
 
@@ -626,21 +674,6 @@ public class ForkStarter {
             forkChannel.bindEventHandler(eventConsumer, countdownCloseable, streams.getStdOutChannel());
 
             log.debug("Fork Channel [" + forkNumber + "] connected to the client.");
-
-            if (timeoutExtensionDispatcher.hasExtensions() && forkedProcessTimeoutInSeconds > 0) {
-                Long pid = pidOf(exec.getProcess());
-                File javaExecutable = cli.getExecutable() == null ? null : new File(cli.getExecutable());
-                final ForkedProcessTimeoutContext context = new DefaultForkedProcessTimeoutContext(
-                        pid == null ? -1L : pid,
-                        forkNumber,
-                        javaExecutable,
-                        startupReportConfiguration.getReportsDirectory(),
-                        forkedProcessTimeoutInSeconds,
-                        log,
-                        forkedProcessTimeoutExtensionContext);
-                timeoutContextHolder[0] = context;
-                forkClient.setTimeoutDetectedListener(() -> timeoutExtensionDispatcher.fireTimeoutDetected(context));
-            }
 
             result = exec.awaitExit();
 
@@ -658,7 +691,7 @@ public class ForkStarter {
                 err.disable();
             }
         } catch (Exception e) {
-            // CommandLineException from pipes and IOException from sockets
+            // IOException from the process start, the pipes or the sockets
             runResult = failure(reporter.getGlobalRunStatistics().getRunResult(), e);
             String cliErr = e.getLocalizedMessage();
             Throwable cause = e.getCause();
@@ -669,14 +702,15 @@ public class ForkStarter {
                     + (forkClient.isSaidGoodBye() ? "saying GoodBye." : "not saying Good Bye."));
             currentForkClients.remove(forkClient);
             closer.close();
+            deleteForkFiles(cli.getTempFiles());
 
             if (runResult == null) {
                 runResult = reporter.getGlobalRunStatistics().getRunResult();
             }
-            forkClient.close(runResult.isTimeout());
 
-            if (runResult.isTimeout() && timeoutContextHolder[0] != null) {
-                timeoutExtensionDispatcher.fireForkExited(timeoutContextHolder[0], runResult);
+            ForkedProcessTimeoutContext context = timeoutContext.get();
+            if (runResult.isTimeout() && context != null) {
+                timeoutExtensionDispatcher.fireForkExited(context, runResult);
             }
 
             if (!runResult.isTimeout()) {
@@ -730,6 +764,61 @@ public class ForkStarter {
         return runResult;
     }
 
+    /**
+     * Deletes the files written for this fork now that it has ended. With {@code reuseForks=false} every test class
+     * gets its own fork, so they would pile up until the end of the run. With {@code -X} they are kept, like the
+     * rest of the temp dir.
+     */
+    private void deleteForkFiles(List<File> files) {
+        if (forkConfiguration.isDebug()) {
+            return;
+        }
+        TempFileManager tempFiles = TempFileManager.instance(forkConfiguration.getTempDirectory());
+        for (File file : files) {
+            if (!tempFiles.delete(file)) {
+                log.debug("Could not delete the fork file " + file);
+            }
+        }
+    }
+
+    /**
+     * A fork started with a debugger may wait for the IDE to attach, which can take any time, so its timeout only
+     * starts with its first test set. The JVM also picks up options from an {@code @argfile} and from the
+     * {@code JAVA_TOOL_OPTIONS} and {@code JDK_JAVA_OPTIONS} variables, so look there too.
+     */
+    static boolean waitsForDebugger(Commandline cli) {
+        for (String argument : cli.getArguments()) {
+            if (startsDebugger(argument)
+                    || argument.startsWith("@") && startsDebugger(readArgFile(cli, argument.substring(1)))) {
+                return true;
+            }
+        }
+        Map<String, String> env = cli.toProcessBuilder().environment();
+        return startsDebugger(env.get("JAVA_TOOL_OPTIONS")) || startsDebugger(env.get("JDK_JAVA_OPTIONS"));
+    }
+
+    private static boolean startsDebugger(String options) {
+        return options != null
+                && (options.contains("-Xdebug") || options.contains("-agentlib:jdwp") || options.contains("-Xrunjdwp"));
+    }
+
+    private static String readArgFile(Commandline cli, String path) {
+        File file = new File(path);
+        if (!file.isAbsolute() && cli.getWorkingDirectory() != null) {
+            file = new File(cli.getWorkingDirectory(), path);
+        }
+        if (cli.getTempFiles().contains(file)) {
+            // surefire's own argfile only holds paths, never argLine
+            return "";
+        }
+        try {
+            // the JVM reads argfiles in the platform encoding
+            return new String(Files.readAllBytes(file.toPath()), Charset.defaultCharset());
+        } catch (IOException | RuntimeException e) {
+            return "";
+        }
+    }
+
     private static Stoppable bindErrorStream(
             int forkNumber, CountdownCloseable countdownCloseable, CommandlineStreams streams, Object errorStreamLock) {
         EventHandler<String> errConsumer = new NativeStdErrStreamConsumer(errorStreamLock);
@@ -751,17 +840,29 @@ public class ForkStarter {
                     startupConfiguration, providerConfiguration, unifiedClassLoader, reporterFactory);
             SurefireProvider surefireProvider = providerFactory.createProvider(false);
             return surefireProvider.getSuites();
-        } catch (UnsupportedClassVersionError e) {
-            throw new SurefireBooterForkException(
-                    "Could not load the test classes to figure out which tests to run. This usually means the tests "
-                            + "were compiled with a newer JDK than the one running Maven, and forking (forkCount greater "
-                            + "than 1 or reuseForks=false) needs to list the tests using Maven's own JVM. Point the "
-                            + "'jvm' parameter or a 'jdk' toolchain at a JDK that is at least as new as the one used to "
-                            + "compile the tests.",
-                    e);
         } catch (SurefireExecutionException e) {
             throw new SurefireBooterForkException("Unable to create classloader to find test suites", e);
+        } catch (SurefireReflectionException e) {
+            // errors thrown inside the provider arrive wrapped
+            throw cannotListTests(e.getCause());
+        } catch (UnsupportedClassVersionError e) {
+            throw cannotListTests(e);
         }
+    }
+
+    /**
+     * An unchecked exception would stop the build before Failsafe gets to post-integration-test, so use the one the
+     * mojos know how to report.
+     */
+    static SurefireBooterForkException cannotListTests(Throwable cause) {
+        String message = cause instanceof UnsupportedClassVersionError
+                ? "Could not load the test classes to figure out which tests to run. This usually means the tests "
+                        + "were compiled with a newer JDK than the one running Maven, and forking (forkCount greater "
+                        + "than 1 or reuseForks=false) needs to list the tests using Maven's own JVM. Point the "
+                        + "'jvm' parameter or a 'jdk' toolchain at a JDK that is at least as new as the one used to "
+                        + "compile the tests."
+                : "Unable to list the tests to run: " + cause;
+        return new SurefireBooterForkException(message, cause);
     }
 
     /**
@@ -838,7 +939,7 @@ public class ForkStarter {
             ForkClient forkClient = new ForkClient(forkedReporterFactory, stream, forkNumber);
             ForkNodeFactory node = forkConfiguration.getForkNodeFactory();
             if (!forkConfiguration.getPluginPlatform().isShutdown()) {
-                fork(
+                RunResult result = fork(
                         null,
                         props,
                         forkClient,
@@ -848,6 +949,12 @@ public class ForkStarter {
                         node,
                         false,
                         discoveryFile.getAbsolutePath());
+                if (result.isTimeout()) {
+                    // the list of test classes is incomplete, so running it could pass a build that ran no tests
+                    throw new SurefireBooterForkException("The test-listing fork was killed after "
+                            + forkedProcessTimeoutInSeconds
+                            + " seconds (forkedProcessTimeoutInSeconds) before it listed the test classes.");
+                }
             }
             List<String> testClassNames = readTestClassNames(discoveryFile);
             if (testClassNames.isEmpty()) {
@@ -922,6 +1029,14 @@ public class ForkStarter {
         return newScheduledThreadPool(1, threadFactory);
     }
 
+    /**
+     * One thread per timed-out fork, so a slow thread dump of one fork doesn't delay killing the others.
+     */
+    private static ExecutorService createTimeoutHandlerExecutor() {
+        ThreadFactory threadFactory = newDaemonThreadFactory("fork-timeout-handler");
+        return newCachedThreadPool(threadFactory);
+    }
+
     private ScheduledFuture<?> triggerPingTimerForShutdown(final TestLessInputStreamBuilder builder) {
         return pingThreadScheduler.scheduleWithFixedDelay(
                 new Runnable() {
@@ -957,7 +1072,7 @@ public class ForkStarter {
                     public void run() {
                         long systemTime = currentTimeMillis();
                         for (ForkClient forkClient : currentForkClients) {
-                            forkClient.tryToTimeout(systemTime, forkedProcessTimeoutInSeconds);
+                            forkClient.tryToTimeout(systemTime, forkedProcessTimeoutInSeconds, timeoutHandlerExecutor);
                         }
                     }
                 },

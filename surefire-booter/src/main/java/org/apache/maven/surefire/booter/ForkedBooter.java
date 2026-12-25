@@ -31,7 +31,10 @@ import java.security.AccessControlException;
 import java.security.AccessController;
 import java.security.PrivilegedAction;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.Semaphore;
@@ -51,11 +54,12 @@ import org.apache.maven.surefire.api.fork.ForkNodeArguments;
 import org.apache.maven.surefire.api.provider.CommandListener;
 import org.apache.maven.surefire.api.provider.ProviderParameters;
 import org.apache.maven.surefire.api.provider.SurefireProvider;
+import org.apache.maven.surefire.api.report.SafeThrowable;
 import org.apache.maven.surefire.api.report.StackTraceProvider;
 import org.apache.maven.surefire.api.testset.TestSetFailedException;
+import org.apache.maven.surefire.api.util.internal.ShutdownHookUtils;
 import org.apache.maven.surefire.booter.spi.LegacyMasterProcessChannelProcessorFactory;
 import org.apache.maven.surefire.booter.spi.SurefireMasterProcessChannelProcessorFactory;
-import org.apache.maven.surefire.shared.utils.cli.ShutdownHookUtils;
 import org.apache.maven.surefire.spi.MasterProcessChannelProcessorFactory;
 
 import static java.lang.Thread.currentThread;
@@ -98,6 +102,8 @@ public final class ForkedBooter {
     private volatile MasterProcessChannelProcessorFactory channelProcessorFactory;
     private volatile CommandReader commandReader;
     private volatile long systemExitTimeoutInSeconds = DEFAULT_SYSTEM_EXIT_TIMEOUT_IN_SECONDS;
+    // true once System.exit has been called
+    private volatile boolean systemExitCalled;
     private volatile PingScheduler pingScheduler;
 
     private ScheduledThreadPoolExecutor jvmTerminator;
@@ -189,8 +195,7 @@ public final class ForkedBooter {
         } catch (Throwable t) {
             Throwable e =
                     t instanceof InvocationTargetException ? ((InvocationTargetException) t).getTargetException() : t;
-            DumpErrorSingleton.getSingleton().dumpException(e);
-            logger.error(e.getLocalizedMessage(), e);
+            logFailure(logger, e);
         } finally {
             //noinspection ResultOfMethodCallIgnored
             Thread.interrupted();
@@ -202,6 +207,48 @@ public final class ForkedBooter {
 
             // process pipes are closed far here
             acknowledgedExit();
+        }
+    }
+
+    /**
+     * Tells Maven why the fork failed. This must always send something: if nothing arrives, the build passes with no
+     * tests run.
+     */
+    static void logFailure(ConsoleLogger logger, Throwable failure) {
+        String message = failure.getClass().getName();
+        try {
+            message = messageWithCauses(failure);
+            DumpErrorSingleton.getSingleton().dumpException(failure);
+            logger.error(message, failure);
+        } catch (Throwable t) {
+            // the exception can't be printed, for example because its own getMessage() throws
+            logger.error(message, new IllegalStateException(message));
+        }
+    }
+
+    /**
+     * The message of the failure followed by its causes, as the console shows no stack trace by default.
+     */
+    private static String messageWithCauses(Throwable failure) {
+        String localizedMessage = new SafeThrowable(failure).getLocalizedMessage();
+        StringBuilder message = new StringBuilder(localizedMessage == null ? describe(failure) : localizedMessage);
+        Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        seen.add(failure);
+        for (Throwable cause = failure.getCause(); cause != null && seen.add(cause); cause = cause.getCause()) {
+            String description = describe(cause);
+            // a wrapper often repeats its cause already
+            if (message.indexOf(description) < 0) {
+                message.append(": ").append(description);
+            }
+        }
+        return message.toString();
+    }
+
+    private static String describe(Throwable t) {
+        try {
+            return String.valueOf(t);
+        } catch (Throwable broken) {
+            return t.getClass().getName();
         }
     }
 
@@ -370,13 +417,18 @@ public final class ForkedBooter {
     }
 
     private void kill(int returnCode) {
-        commandReader.stop();
-        closeForkChannel();
-        Runtime.getRuntime().halt(returnCode);
+        try {
+            commandReader.stop();
+            closeForkChannel();
+        } finally {
+            // always halt, even if the cleanup above fails
+            Runtime.getRuntime().halt(returnCode);
+        }
     }
 
     private void exit1() {
         launchLastDitchDaemonShutdownThread(1);
+        systemExitCalled = true;
         System.exit(1);
     }
 
@@ -391,6 +443,7 @@ public final class ForkedBooter {
         cancelPingScheduler();
         commandReader.stop();
         closeForkChannel();
+        systemExitCalled = true;
         System.exit(0);
     }
 
@@ -443,22 +496,24 @@ public final class ForkedBooter {
                         new Runnable() {
                             @Override
                             public void run() {
-                                if (logger != null) {
-                                    logger.error("Surefire is going to kill self fork JVM. The exit has elapsed "
-                                            + systemExitTimeoutInSeconds + " seconds after System.exit(" + returnCode
-                                            + ").");
+                                // the executor hides exceptions, so kill the JVM even if logging fails
+                                try {
+                                    String reason = systemExitCalled
+                                            ? "The exit has elapsed " + systemExitTimeoutInSeconds
+                                                    + " seconds after System.exit(" + returnCode + ")."
+                                            : "Maven did not acknowledge the end of the fork (BYE_ACK) within "
+                                                    + systemExitTimeoutInSeconds + " seconds.";
+                                    if (logger != null) {
+                                        logger.error("Surefire is going to kill self fork JVM. " + reason);
+                                    }
+
+                                    DumpErrorSingleton.getSingleton()
+                                            .dumpText("Thread dump for process (" + getProcessName() + "). " + reason
+                                                    + NL
+                                                    + generateThreadDump());
+                                } finally {
+                                    kill(returnCode);
                                 }
-
-                                DumpErrorSingleton.getSingleton()
-                                        .dumpText("Thread dump for process ("
-                                                + getProcessName()
-                                                + ") after "
-                                                + systemExitTimeoutInSeconds
-                                                + " seconds shutdown timeout:"
-                                                + NL
-                                                + generateThreadDump());
-
-                                kill(returnCode);
                             }
                         },
                         systemExitTimeoutInSeconds,
@@ -610,10 +665,17 @@ public final class ForkedBooter {
     }
 
     private static String generateThreadDump() {
-        StringBuilder dump = new StringBuilder();
         ThreadMXBean threadMXBean = ManagementFactory.getThreadMXBean();
-        ThreadInfo[] threadInfos = threadMXBean.getThreadInfo(threadMXBean.getAllThreadIds(), 100);
+        return generateThreadDump(threadMXBean.getThreadInfo(threadMXBean.getAllThreadIds(), 100));
+    }
+
+    private static String generateThreadDump(ThreadInfo[] threadInfos) {
+        StringBuilder dump = new StringBuilder();
         for (ThreadInfo threadInfo : threadInfos) {
+            // null means the thread ended in the meantime
+            if (threadInfo == null) {
+                continue;
+            }
             dump.append('"');
             dump.append(threadInfo.getThreadName());
             dump.append("\" ");

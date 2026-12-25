@@ -15,7 +15,7 @@
  limitations under the License.
 -->
 
-<img src="https://maven.apache.org/images/maven-logo-black-on-white.png" alt="Maven"/>
+<img src="https://maven.apache.org/images/logos/MavenLogoLeaf.svg" style="width: 340px;height: 83px;" alt="Maven"/>
 
 Contributing to [Apache Maven Surefire](https://maven.apache.org/surefire/)
 ======================
@@ -45,7 +45,7 @@ Usage of [maven-surefire-plugin], [maven-failsafe-plugin], [maven-surefire-repor
 
 # Development Information
 
-Build the Surefire project using **Maven 3.6.3+** and **JDK 8+**.
+Build the Surefire project using **Maven 3.9.0+** and **JDK 8+**.
 
 * In order to run tests for a release check during the Vote, the following memory requirements are needed:
 
@@ -60,7 +60,7 @@ Build the Surefire project using **Maven 3.6.3+** and **JDK 8+**.
 
 * In order to build and run the tests:
   ```
-  mvn install site site:stage -P reporting,run-its
+  mvn verify site site:stage -P reporting,run-its
   ```
 
 * To set up the project in [Eclipse IDE](https://www.eclipse.org/) or [IntelliJ IDEA](https://www.jetbrains.com/idea/), please follow these steps:
@@ -80,14 +80,9 @@ Build the Surefire project using **Maven 3.6.3+** and **JDK 8+**.
 
 See http://maven.apache.org/developers/website/deploy-component-reference-documentation.html
 
-[![Built with Maven](http://maven.apache.org/images/logos/maven-feather.png)](https://maven.apache.org/surefire/)
-
-
 [license]: https://www.apache.org/licenses/LICENSE-2.0
 [build]: https://ci-maven.apache.org/job/Maven/job/maven-box/job/maven-surefire/job/master/
 [test-results]: https://ci-maven.apache.org/job/Maven/job/maven-box/job/maven-surefire/job/master/lastCompletedBuild/testReport/
-[Join us @ irc://freenode/maven]: https://www.irccloud.com/invite?channel=maven&amp;hostname=irc.freenode.net&amp;port=6697&amp;ssl=1
-[Webchat with us @channel maven]: http://webchat.freenode.net/?channels=%23maven
 [maven-surefire-plugin]: https://maven.apache.org/surefire/maven-surefire-plugin/usage.html
 [maven-failsafe-plugin]: https://maven.apache.org/surefire/maven-failsafe-plugin/usage.html
 [maven-surefire-report-plugin]: https://maven.apache.org/surefire/maven-surefire-report-plugin/usage.html

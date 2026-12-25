@@ -18,10 +18,10 @@
  */
 package org.apache.maven.surefire.its.jiras;
 
-import org.apache.maven.shared.verifier.VerificationException;
 import org.apache.maven.surefire.its.fixture.OutputValidator;
 import org.apache.maven.surefire.its.fixture.SurefireJUnit4IntegrationTestCase;
 import org.apache.maven.surefire.its.fixture.SurefireLauncher;
+import org.apache.maven.surefire.its.fixture.VerificationException;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.fail;
@@ -40,6 +40,7 @@ public class Surefire649EmptyStringSystemPropertiesIT extends SurefireJUnit4Inte
         OutputValidator validator = launcher.executeTest().verifyErrorFree(1);
 
         for (String line : validator.loadLogLines()) {
+            line = removeLogDecoration(line);
             if ("emptyProperty=''".equals(line)) {
                 return;
             }
@@ -54,6 +55,7 @@ public class Surefire649EmptyStringSystemPropertiesIT extends SurefireJUnit4Inte
         OutputValidator validator = launcher.executeTest().verifyErrorFree(1);
 
         for (String line : validator.loadLogLines()) {
+            line = removeLogDecoration(line);
             if ("emptyProperty=''".equals(line)) {
                 return;
             }
@@ -67,5 +69,9 @@ public class Surefire649EmptyStringSystemPropertiesIT extends SurefireJUnit4Inte
 
     private SurefireLauncher unpack2() {
         return unpack("surefire-649-systemPropertyVariables");
+    }
+
+    private String removeLogDecoration(String line) {
+        return line.replace("[INFO] [stdout] ", "");
     }
 }

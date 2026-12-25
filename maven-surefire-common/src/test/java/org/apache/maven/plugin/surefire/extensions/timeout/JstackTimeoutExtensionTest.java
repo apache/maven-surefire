@@ -19,6 +19,7 @@
 package org.apache.maven.plugin.surefire.extensions.timeout;
 
 import java.io.File;
+import java.lang.management.ManagementFactory;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collections;
@@ -144,6 +145,22 @@ class JstackTimeoutExtensionTest {
     }
 
     @Test
+    void outputDirectoryMadeByAnotherForkIsUsed() {
+        // Pretend another fork created the directory first
+        File dir = new File(tmp.toFile(), "jstacks") {
+            @Override
+            public boolean mkdirs() {
+                super.mkdirs();
+                return false;
+            }
+        };
+        DefaultForkedProcessTimeoutContext ctx =
+                new DefaultForkedProcessTimeoutContext(123L, 1, null, dir, 60, logger, null);
+
+        assertThat(JstackTimeoutExtension.resolveOutputDirectory(ctx, logger)).isSameAs(dir);
+    }
+
+    @Test
     void blankOutputLocationFallsBackToReportsDirectory() {
         Map<String, String> ctxMap = Collections.singletonMap(JstackTimeoutExtension.OUTPUT_LOCATION_KEY, "   ");
         DefaultForkedProcessTimeoutContext ctx =
@@ -156,8 +173,7 @@ class JstackTimeoutExtensionTest {
 
     private static long currentPidBestEffort() {
         try {
-            String name =
-                    java.lang.management.ManagementFactory.getRuntimeMXBean().getName();
+            String name = ManagementFactory.getRuntimeMXBean().getName();
             int at = name.indexOf('@');
             return at > 0 ? Long.parseLong(name.substring(0, at)) : -1L;
         } catch (RuntimeException e) {

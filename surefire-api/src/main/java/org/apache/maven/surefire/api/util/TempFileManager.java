@@ -106,6 +106,20 @@ public final class TempFileManager {
         return INSTANCES.computeIfAbsent(tempDir == null ? new File(getJavaIoTmpDir()) : tempDir, TempFileManager::new);
     }
 
+    /**
+     * Deletes a temporary file now and forgets it, so a long run doesn't keep every file it ever deleted.
+     *
+     * @param file the file to delete
+     * @return {@code true} if the file is gone
+     */
+    public synchronized boolean delete(File file) {
+        boolean gone = file.delete() || !file.exists();
+        if (gone) {
+            tempFiles.remove(file);
+        }
+        return gone;
+    }
+
     public synchronized void deleteAll() {
         tempFiles.forEach(File::delete);
         tempFiles.clear();

@@ -20,9 +20,12 @@ package org.apache.maven.surefire.junitplatform;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 import org.apache.maven.surefire.api.report.ReportEntry;
 import org.apache.maven.surefire.api.report.SimpleReportEntry;
@@ -31,6 +34,7 @@ import org.apache.maven.surefire.api.report.Stoppable;
 import org.apache.maven.surefire.api.report.TestOutputReportEntry;
 import org.apache.maven.surefire.api.report.TestReportListener;
 import org.apache.maven.surefire.api.report.TestSetReportEntry;
+import org.apache.maven.surefire.api.util.internal.ClassMethod;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.DisplayNameGenerator;
@@ -42,22 +46,26 @@ import org.junit.jupiter.engine.descriptor.TestMethodTestDescriptor;
 import org.junit.jupiter.engine.descriptor.TestTemplateTestDescriptor;
 import org.junit.platform.engine.ConfigurationParameters;
 import org.junit.platform.engine.TestDescriptor;
+import org.junit.platform.engine.TestExecutionResult;
 import org.junit.platform.engine.TestSource;
 import org.junit.platform.engine.UniqueId;
 import org.junit.platform.engine.reporting.OutputDirectoryProvider;
 import org.junit.platform.engine.support.descriptor.AbstractTestDescriptor;
 import org.junit.platform.engine.support.descriptor.ClassSource;
+import org.junit.platform.engine.support.descriptor.ClasspathResourceSource;
 import org.junit.platform.engine.support.descriptor.EngineDescriptor;
 import org.junit.platform.engine.support.descriptor.MethodSource;
 import org.junit.platform.launcher.TestIdentifier;
 import org.junit.platform.launcher.TestPlan;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
+import org.opentest4j.TestAbortedException;
 import org.opentest4j.TestSkippedException;
 
 import static java.util.Collections.emptyList;
 import static java.util.Collections.singleton;
 import static java.util.Collections.singletonList;
+import static java.util.stream.Collectors.toList;
 import static org.apache.maven.surefire.api.report.RunMode.NORMAL_RUN;
 import static org.apache.maven.surefire.api.report.RunMode.RERUN_TEST_AFTER_FAILURE;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -126,6 +134,134 @@ public class RunListenerAdapterTest {
     }
 
     @Test
+    public void forgetsTheRunIdOfATestThatPassed() throws Exception {
+        EngineDescriptor engine = newEngineDescriptor();
+        TestDescriptor testClass = newClassDescriptor(engine.getUniqueId());
+        TestDescriptor test =
+                newMethodDescriptor(testClass.getUniqueId().append("method", MY_TEST_METHOD_NAME), MY_TEST_METHOD_NAME);
+        engine.addChild(testClass);
+        testClass.addChild(test);
+        adapter.testPlanExecutionStarted(TestPlan.from(false, singleton(engine), CONFIG_PARAMS, OUTPUT_DIRECTORY));
+
+        adapter.executionStarted(TestIdentifier.from(testClass));
+        adapter.executionStarted(TestIdentifier.from(test));
+        adapter.executionFinished(TestIdentifier.from(test), successful());
+        adapter.executionFinished(TestIdentifier.from(testClass), successful());
+
+        assertThat(indexedTestIds()).doesNotContain(test.getUniqueId().toString());
+        assertThat((Set<?>) getInternalState(adapter, "classContainersWithStartedTests"))
+                .isEmpty();
+    }
+
+    @Test
+    public void rerunOfAFailedTestReportsUnderTheSameRunId() throws Exception {
+        EngineDescriptor engine = newEngineDescriptor();
+        TestDescriptor testClass = newClassDescriptor(engine.getUniqueId());
+        TestDescriptor test =
+                newMethodDescriptor(testClass.getUniqueId().append("method", MY_TEST_METHOD_NAME), MY_TEST_METHOD_NAME);
+        engine.addChild(testClass);
+        testClass.addChild(test);
+        TestPlan plan = TestPlan.from(false, singleton(engine), CONFIG_PARAMS, OUTPUT_DIRECTORY);
+
+        adapter.testPlanExecutionStarted(plan);
+        adapter.executionStarted(TestIdentifier.from(testClass));
+        adapter.executionStarted(TestIdentifier.from(test));
+        adapter.executionFinished(TestIdentifier.from(test), failed(new AssertionError("fails the first time")));
+        adapter.executionFinished(TestIdentifier.from(testClass), successful());
+
+        adapter.setRunMode(RERUN_TEST_AFTER_FAILURE);
+        adapter.setRerunTestIds(singleton(test.getUniqueId()));
+        adapter.reset();
+        adapter.testPlanExecutionStarted(plan);
+        adapter.executionStarted(TestIdentifier.from(testClass));
+        adapter.executionStarted(TestIdentifier.from(test));
+        adapter.executionFinished(TestIdentifier.from(test), successful());
+        adapter.executionFinished(TestIdentifier.from(testClass), successful());
+
+        ArgumentCaptor<ReportEntry> failedRun = ArgumentCaptor.forClass(ReportEntry.class);
+        verify(listener).testFailed(failedRun.capture());
+        ArgumentCaptor<ReportEntry> rerun = ArgumentCaptor.forClass(ReportEntry.class);
+        verify(listener).testSucceeded(rerun.capture());
+        assertThat(rerun.getValue().getTestRunId())
+                .isEqualTo(failedRun.getValue().getTestRunId());
+        assertThat(indexedTestIds()).doesNotContain(test.getUniqueId().toString());
+    }
+
+    @Test
+    public void keepsTheRunIdOfASkippedMethodContainer() throws Exception {
+        EngineDescriptor engine = newEngineDescriptor();
+        TestDescriptor outer = newOuterClassDescriptor(engine);
+        TestDescriptor template = newTemplateDescriptor(outer.getUniqueId().append("test-template", "p"), String.class);
+        outer.addChild(template);
+        TestDescriptor nested = newNestedClassDescriptor(outer);
+        TestDescriptor nestedTemplate =
+                newTemplateDescriptor(nested.getUniqueId().append("test-template", "p"), String.class);
+        nested.addChild(nestedTemplate);
+        adapter.testPlanExecutionStarted(TestPlan.from(false, singleton(engine), CONFIG_PARAMS, OUTPUT_DIRECTORY));
+
+        adapter.executionStarted(TestIdentifier.from(engine));
+        adapter.executionStarted(TestIdentifier.from(outer));
+        adapter.executionSkipped(TestIdentifier.from(template), "disabled");
+        adapter.executionSkipped(TestIdentifier.from(nested), "disabled");
+        adapter.executionFinished(TestIdentifier.from(outer), successful());
+
+        verify(listener, times(2)).testSkipped(any());
+        // there's one per method, and a rerun of the class must report them under the same id
+        assertThat(indexedTestIds())
+                .contains(
+                        template.getUniqueId().toString(),
+                        nestedTemplate.getUniqueId().toString());
+    }
+
+    @Test
+    public void keepsTheRunIdOfAnAbortedMethodContainer() throws Exception {
+        EngineDescriptor engine = newEngineDescriptor();
+        TestDescriptor outer = newOuterClassDescriptor(engine);
+        TestDescriptor template = newTemplateDescriptor(outer.getUniqueId().append("test-template", "p"), String.class);
+        outer.addChild(template);
+        adapter.testPlanExecutionStarted(TestPlan.from(false, singleton(engine), CONFIG_PARAMS, OUTPUT_DIRECTORY));
+
+        adapter.executionStarted(TestIdentifier.from(engine));
+        adapter.executionStarted(TestIdentifier.from(outer));
+        adapter.executionStarted(TestIdentifier.from(template));
+        adapter.executionFinished(TestIdentifier.from(template), aborted(new TestAbortedException("no data")));
+        adapter.executionFinished(TestIdentifier.from(outer), successful());
+
+        verify(listener).testAssumptionFailure(any());
+        assertThat(indexedTestIds()).contains(template.getUniqueId().toString());
+    }
+
+    @Test
+    public void rerunOfAFailedMethodContainerReportsUnderTheSameRunId() throws Exception {
+        EngineDescriptor engine = newEngineDescriptor();
+        TestDescriptor outer = newOuterClassDescriptor(engine);
+        TestDescriptor template = newTemplateDescriptor(outer.getUniqueId().append("test-template", "p"), String.class);
+        outer.addChild(template);
+        TestPlan plan = TestPlan.from(false, singleton(engine), CONFIG_PARAMS, OUTPUT_DIRECTORY);
+
+        adapter.testPlanExecutionStarted(plan);
+        adapter.executionStarted(TestIdentifier.from(outer));
+        adapter.executionStarted(TestIdentifier.from(template));
+        adapter.executionFinished(TestIdentifier.from(template), failed(new IllegalStateException("no arguments")));
+        adapter.executionFinished(TestIdentifier.from(outer), successful());
+        assertThat(indexedTestIds()).contains(template.getUniqueId().toString());
+
+        adapter.setRunMode(RERUN_TEST_AFTER_FAILURE);
+        adapter.setRerunTestIds(singleton(template.getUniqueId()));
+        adapter.reset();
+        adapter.testPlanExecutionStarted(plan);
+        adapter.executionStarted(TestIdentifier.from(outer));
+        adapter.executionStarted(TestIdentifier.from(template));
+        adapter.executionFinished(TestIdentifier.from(template), failed(new IllegalStateException("still none")));
+        adapter.executionFinished(TestIdentifier.from(outer), successful());
+
+        ArgumentCaptor<ReportEntry> errors = ArgumentCaptor.forClass(ReportEntry.class);
+        verify(listener, times(2)).testError(errors.capture());
+        assertThat(errors.getAllValues().get(1).getTestRunId())
+                .isEqualTo(errors.getAllValues().get(0).getTestRunId());
+    }
+
+    @Test
     public void notifiedWithCorrectNamesWhenMethodExecutionStarted() throws Exception {
         ArgumentCaptor<ReportEntry> entryCaptor = ArgumentCaptor.forClass(ReportEntry.class);
 
@@ -186,6 +322,38 @@ public class RunListenerAdapterTest {
         ArgumentCaptor<ReportEntry> finished = ArgumentCaptor.forClass(ReportEntry.class);
         verify(listener).testSucceeded(finished.capture());
         assertEquals(firstStart.getTestRunId(), finished.getValue().getTestRunId());
+    }
+
+    @Test
+    public void containerNamedLikeTheUniqueIdOfATestGetsItsOwnRunId() {
+        EngineDescriptor engine = newEngineDescriptor();
+        TestDescriptor testClass = newOuterClassDescriptor(engine);
+        TestDescriptor test = newResourceTest(testClass, "cases.json");
+        // a dynamic container with a classpath: source goes by its display name, which can be anything
+        TestDescriptor container =
+                new AbstractTestDescriptor(
+                        testClass.getUniqueId().append("dynamic-container", "#1"),
+                        test.getUniqueId().toString(),
+                        ClasspathResourceSource.from("cases")) {
+                    @Override
+                    public Type getType() {
+                        return CONTAINER;
+                    }
+                };
+        testClass.addChild(container);
+        adapter.testPlanExecutionStarted(TestPlan.from(false, singleton(engine), CONFIG_PARAMS, OUTPUT_DIRECTORY));
+
+        adapter.executionStarted(TestIdentifier.from(test));
+        adapter.executionFinished(TestIdentifier.from(test), failed(new AssertionError()));
+        adapter.executionFinished(TestIdentifier.from(container), failed(new RuntimeException()));
+
+        ArgumentCaptor<ReportEntry> failure = ArgumentCaptor.forClass(ReportEntry.class);
+        verify(listener).testFailed(failure.capture());
+        ArgumentCaptor<ReportEntry> error = ArgumentCaptor.forClass(ReportEntry.class);
+        verify(listener).testError(error.capture());
+        assertThat(error.getValue().getName()).isEqualTo(test.getUniqueId().toString());
+        assertThat(error.getValue().getTestRunId())
+                .isNotEqualTo(failure.getValue().getTestRunId());
     }
 
     @Test
@@ -322,33 +490,6 @@ public class RunListenerAdapterTest {
         adapter.executionFinished(TestIdentifier.from(classTemplate), successful());
 
         verify(listener, times(1)).testSetCompleted(any());
-    }
-
-    @Test
-    public void completesNestedClassReportBeforeOuterClass() {
-        EngineDescriptor engine = new EngineDescriptor(UniqueId.forEngine("junit-jupiter"), "JUnit Jupiter");
-        TestDescriptor outerClass = newClassDescriptor();
-        TestDescriptor nestedClass = new ClassTestDescriptor(
-                outerClass.getUniqueId().append("nested-class", MySuiteClass.class.getName()),
-                MySuiteClass.class,
-                new DefaultJupiterConfiguration(CONFIG_PARAMS, OUTPUT_DIRECTORY));
-        engine.addChild(outerClass);
-        outerClass.addChild(nestedClass);
-
-        TestPlan plan = TestPlan.from(false, singletonList(engine), CONFIG_PARAMS, OUTPUT_DIRECTORY);
-        adapter.testPlanExecutionStarted(plan);
-
-        adapter.executionStarted(TestIdentifier.from(engine));
-        adapter.executionStarted(TestIdentifier.from(outerClass));
-        adapter.executionStarted(TestIdentifier.from(nestedClass));
-        adapter.executionFinished(TestIdentifier.from(nestedClass), successful());
-
-        verify(listener, times(2)).testSetStarting(any());
-        verify(listener, times(1)).testSetCompleted(any());
-
-        adapter.executionFinished(TestIdentifier.from(outerClass), successful());
-
-        verify(listener, times(2)).testSetCompleted(any());
     }
 
     @Test
@@ -905,6 +1046,31 @@ public class RunListenerAdapterTest {
     }
 
     @Test
+    public void classFailingAfterItsOnlyTestFailedIsAnInitializationError() throws Exception {
+        // like an @AfterAll that fails because the failed test left a mess behind
+        EngineDescriptor engineDescriptor = newEngineDescriptor();
+        TestDescriptor classDescriptor = newClassDescriptor();
+        TestDescriptor methodDescriptor = newMethodDescriptor();
+        engineDescriptor.addChild(classDescriptor);
+        classDescriptor.addChild(methodDescriptor);
+        adapter.testPlanExecutionStarted(
+                TestPlan.from(false, singleton(engineDescriptor), CONFIG_PARAMS, OUTPUT_DIRECTORY));
+
+        TestIdentifier classIdentifier = TestIdentifier.from(classDescriptor);
+        TestIdentifier methodIdentifier = TestIdentifier.from(methodDescriptor);
+        adapter.executionStarted(classIdentifier);
+        adapter.executionStarted(methodIdentifier);
+        adapter.executionFinished(methodIdentifier, failed(new RuntimeException("test failed")));
+        adapter.executionFinished(classIdentifier, failed(new RuntimeException("AfterAll failed")));
+
+        ArgumentCaptor<ReportEntry> errors = ArgumentCaptor.forClass(ReportEntry.class);
+        verify(listener, times(2)).testError(errors.capture());
+        assertEquals("initializationError", errors.getAllValues().get(1).getName());
+        // no test passed, so the class is rerun, and its @AfterAll can still turn out to be a flake
+        assertThat(adapter.getFailures().keySet()).contains(classIdentifier);
+    }
+
+    @Test
     public void notifiedWithCorrectNamesWhenContainerFailed() throws Exception {
         ArgumentCaptor<ReportEntry> entryCaptor = ArgumentCaptor.forClass(ReportEntry.class);
         TestPlan testPlan = TestPlan.from(
@@ -959,6 +1125,604 @@ public class RunListenerAdapterTest {
         verify(listener, never()).testSucceeded(any());
 
         verifyNoMoreInteractions(listener);
+    }
+
+    @Test
+    public void nestedClassSharesTheTestSetOfItsOuterClass() throws Exception {
+        EngineDescriptor engine = new EngineDescriptor(UniqueId.forEngine("junit-jupiter"), "JUnit Jupiter");
+        TestDescriptor outer = newOuterClassDescriptor(engine);
+        TestDescriptor nested = newNestedClassDescriptor(outer);
+        outer.addChild(newMethodDescriptor(outer.getUniqueId().append("method", "outer"), MY_TEST_METHOD_NAME));
+        nested.addChild(newMethodDescriptor(nested.getUniqueId().append("method", "inner"), MY_TEST_METHOD_NAME));
+        adapter.testPlanExecutionStarted(TestPlan.from(false, singleton(engine), CONFIG_PARAMS, OUTPUT_DIRECTORY));
+
+        executeSuccessfully(engine);
+
+        assertOneTestSetFor(MyTestClass.class, 2);
+    }
+
+    @Test
+    public void nestedJUnit3SuitesShareTheTestSetOfTheirOuterClass() throws Exception {
+        // Like Guava's testlib: suite() nests a TestSuite per tester class, again for every feature set.
+        // Vintage gives each of those suites a ClassSource (#3511).
+        EngineDescriptor engine = new EngineDescriptor(UniqueId.forEngine("junit-vintage"), "JUnit Vintage");
+        TestDescriptor runner = newClassContainer(
+                engine.getUniqueId().append("runner", MyTestClass.class.getName()), MyTestClass.class);
+        engine.addChild(runner);
+        for (String size : new String[] {"one", "several"}) {
+            TestDescriptor features = newContainer(runner.getUniqueId().append("test", size), "[size: " + size + "]");
+            TestDescriptor tester = newClassContainer(
+                    features.getUniqueId().append("test", MyNestedTestClass.class.getName()), MyNestedTestClass.class);
+            tester.addChild(newMethodDescriptor(tester.getUniqueId().append("test", "test"), MY_TEST_METHOD_NAME));
+            features.addChild(tester);
+            runner.addChild(features);
+        }
+        adapter.testPlanExecutionStarted(TestPlan.from(false, singleton(engine), CONFIG_PARAMS, OUTPUT_DIRECTORY));
+
+        executeSuccessfully(engine);
+
+        assertOneTestSetFor(MyTestClass.class, 2);
+    }
+
+    @Test
+    public void classesInsideASuiteKeepTheirOwnTestSet() throws Exception {
+        EngineDescriptor suiteEngine =
+                new EngineDescriptor(UniqueId.forEngine("junit-platform-suite"), "JUnit Platform Suite");
+        TestDescriptor suiteClass = newClassContainer(
+                suiteEngine.getUniqueId().append("suite", MySuiteClass.class.getName()), MySuiteClass.class);
+        TestDescriptor jupiterEngine =
+                newContainer(suiteClass.getUniqueId().append("engine", "junit-jupiter"), "JUnit Jupiter");
+        TestDescriptor testClass = newClassContainer(
+                jupiterEngine.getUniqueId().append("class", MyTestClass.class.getName()), MyTestClass.class);
+        testClass.addChild(newMethodDescriptor(testClass.getUniqueId().append("method", "m"), MY_TEST_METHOD_NAME));
+        jupiterEngine.addChild(testClass);
+        suiteClass.addChild(jupiterEngine);
+        suiteEngine.addChild(suiteClass);
+        adapter.testPlanExecutionStarted(TestPlan.from(false, singleton(suiteEngine), CONFIG_PARAMS, OUTPUT_DIRECTORY));
+
+        executeSuccessfully(suiteEngine);
+
+        ArgumentCaptor<TestSetReportEntry> started = ArgumentCaptor.forClass(TestSetReportEntry.class);
+        verify(listener, times(2)).testSetStarting(started.capture());
+        assertThat(started.getAllValues())
+                .extracting(ReportEntry::getSourceName)
+                .containsExactly(MySuiteClass.class.getName(), MyTestClass.class.getName());
+        verify(listener, times(2)).testSetCompleted(any());
+    }
+
+    @Test
+    public void classUnderAContainerWithoutClassKeepsItsOwnTestSet() throws Exception {
+        EngineDescriptor engine = newEngineDescriptor();
+        TestDescriptor group = newContainer(engine.getUniqueId().append("group", "g"), "group");
+        TestDescriptor testClass = newClassContainer(group.getUniqueId().append("class", "c"), MyTestClass.class);
+        testClass.addChild(newMethodDescriptor(testClass.getUniqueId().append("method", "m"), MY_TEST_METHOD_NAME));
+        group.addChild(testClass);
+        engine.addChild(group);
+        adapter.testPlanExecutionStarted(TestPlan.from(false, singleton(engine), CONFIG_PARAMS, OUTPUT_DIRECTORY));
+
+        executeSuccessfully(engine);
+
+        assertOneTestSetFor(MyTestClass.class, 1);
+    }
+
+    @Test
+    public void failingNestedClassIsReportedInTheTestSetOfItsOuterClass() throws Exception {
+        EngineDescriptor engine = newEngineDescriptor();
+        TestDescriptor outer = newOuterClassDescriptor(engine);
+        TestDescriptor nested = newNestedClassDescriptor(outer);
+        adapter.testPlanExecutionStarted(TestPlan.from(false, singleton(engine), CONFIG_PARAMS, OUTPUT_DIRECTORY));
+
+        adapter.executionStarted(TestIdentifier.from(engine));
+        adapter.executionStarted(TestIdentifier.from(outer));
+        adapter.executionStarted(TestIdentifier.from(nested));
+        adapter.executionFinished(TestIdentifier.from(nested), failed(new RuntimeException("BeforeAll failed")));
+        adapter.executionFinished(TestIdentifier.from(outer), successful());
+
+        InOrder inOrder = inOrder(listener);
+        inOrder.verify(listener).testSetStarting(any());
+        ArgumentCaptor<ReportEntry> error = ArgumentCaptor.forClass(ReportEntry.class);
+        inOrder.verify(listener).testError(error.capture());
+        inOrder.verify(listener).testSetCompleted(any());
+        inOrder.verifyNoMoreInteractions();
+        assertThat(error.getValue().getSourceName()).isEqualTo(MyTestClass.class.getName());
+        assertThat(error.getValue().getName()).isEqualTo("initializationError");
+    }
+
+    @Test
+    public void nestedClassFailingAfterAPassingOuterTestIsAnInitializationError() throws Exception {
+        EngineDescriptor engine = newEngineDescriptor();
+        TestDescriptor outer = newOuterClassDescriptor(engine);
+        TestDescriptor outerTest =
+                newMethodDescriptor(outer.getUniqueId().append("method", "outer"), MY_TEST_METHOD_NAME);
+        outer.addChild(outerTest);
+        TestDescriptor nested = newNestedClassDescriptor(outer);
+        nested.addChild(newMethodDescriptor(nested.getUniqueId().append("method", "inner"), MY_TEST_METHOD_NAME));
+        adapter.testPlanExecutionStarted(TestPlan.from(false, singleton(engine), CONFIG_PARAMS, OUTPUT_DIRECTORY));
+
+        adapter.executionStarted(TestIdentifier.from(engine));
+        adapter.executionStarted(TestIdentifier.from(outer));
+        adapter.executionStarted(TestIdentifier.from(outerTest));
+        adapter.executionFinished(TestIdentifier.from(outerTest), successful());
+        adapter.executionStarted(TestIdentifier.from(nested));
+        adapter.executionFinished(TestIdentifier.from(nested), failed(new RuntimeException("BeforeAll failed")));
+        adapter.executionFinished(TestIdentifier.from(outer), successful());
+
+        ArgumentCaptor<ReportEntry> error = ArgumentCaptor.forClass(ReportEntry.class);
+        verify(listener).testError(error.capture());
+        assertThat(error.getValue().getName()).isEqualTo("initializationError");
+        // the outer test passed, but the nested class never ran its tests, so it must be rerun
+        assertThat(adapter.getFailures().keySet())
+                .extracting(TestIdentifier::getUniqueId)
+                .containsExactly(nested.getUniqueId().toString());
+    }
+
+    @Test
+    public void testWithNoClassOfItsOwnInsideANestedClassNamesThatClass() throws Exception {
+        // like dynamic tests with a classpath: source, from a @TestFactory
+        EngineDescriptor engine = newEngineDescriptor();
+        TestDescriptor outer = newOuterClassDescriptor(engine);
+        TestDescriptor outerCase = newResourceTest(outer, "outer.json");
+        TestDescriptor nested = newNestedClassDescriptor(outer);
+        TestDescriptor nestedCase = newResourceTest(nested, "nested.json");
+        adapter.testPlanExecutionStarted(TestPlan.from(false, singleton(engine), CONFIG_PARAMS, OUTPUT_DIRECTORY));
+
+        adapter.executionStarted(TestIdentifier.from(engine));
+        adapter.executionStarted(TestIdentifier.from(outer));
+        adapter.executionStarted(TestIdentifier.from(outerCase));
+        adapter.executionFinished(TestIdentifier.from(outerCase), successful());
+        adapter.executionStarted(TestIdentifier.from(nested));
+        adapter.executionStarted(TestIdentifier.from(nestedCase));
+        adapter.executionFinished(TestIdentifier.from(nestedCase), successful());
+
+        ArgumentCaptor<ReportEntry> passed = ArgumentCaptor.forClass(ReportEntry.class);
+        verify(listener, times(2)).testSucceeded(passed.capture());
+        // a top-level class keeps its report as it was
+        assertThat(passed.getAllValues().get(0).getSourceQualifiedName()).isNull();
+        // a passing test of the nested class shows that its @BeforeAll passed
+        assertThat(passed.getAllValues().get(1).getSourceName()).isEqualTo(MyTestClass.class.getName());
+        assertThat(passed.getAllValues().get(1).getSourceQualifiedName()).isEqualTo(MyNestedTestClass.class.getName());
+    }
+
+    @Test
+    public void skippedNestedClassIsReportedInTheTestSetOfItsOuterClass() throws Exception {
+        EngineDescriptor engine = newEngineDescriptor();
+        TestDescriptor outer = newOuterClassDescriptor(engine);
+        TestDescriptor nested = newNestedClassDescriptor(outer);
+        nested.addChild(newMethodDescriptor(nested.getUniqueId().append("method", "m"), MY_NAMED_TEST_METHOD_NAME));
+        adapter.testPlanExecutionStarted(TestPlan.from(false, singleton(engine), CONFIG_PARAMS, OUTPUT_DIRECTORY));
+
+        adapter.executionStarted(TestIdentifier.from(engine));
+        adapter.executionStarted(TestIdentifier.from(outer));
+        adapter.executionSkipped(TestIdentifier.from(nested), "disabled");
+        adapter.executionFinished(TestIdentifier.from(outer), successful());
+
+        InOrder inOrder = inOrder(listener);
+        inOrder.verify(listener).testSetStarting(any());
+        ArgumentCaptor<ReportEntry> skipped = ArgumentCaptor.forClass(ReportEntry.class);
+        inOrder.verify(listener).testSkipped(skipped.capture());
+        inOrder.verify(listener).testSetCompleted(any());
+        inOrder.verifyNoMoreInteractions();
+        assertThat(skipped.getValue().getSourceName()).isEqualTo(MyTestClass.class.getName());
+        assertThat(skipped.getValue().getName()).isEqualTo(MY_NAMED_TEST_METHOD_NAME);
+    }
+
+    @Test
+    public void abortedNestedClassIsReportedInTheTestSetOfItsOuterClass() throws Exception {
+        EngineDescriptor engine = newEngineDescriptor();
+        TestDescriptor outer = newOuterClassDescriptor(engine);
+        TestDescriptor nested = newNestedClassDescriptor(outer);
+        nested.addChild(newMethodDescriptor(nested.getUniqueId().append("method", "m"), MY_NAMED_TEST_METHOD_NAME));
+        adapter.testPlanExecutionStarted(TestPlan.from(false, singleton(engine), CONFIG_PARAMS, OUTPUT_DIRECTORY));
+
+        adapter.executionStarted(TestIdentifier.from(engine));
+        adapter.executionStarted(TestIdentifier.from(outer));
+        adapter.executionStarted(TestIdentifier.from(nested));
+        adapter.executionFinished(TestIdentifier.from(nested), aborted(new TestSkippedException("assumption")));
+        adapter.executionFinished(TestIdentifier.from(outer), successful());
+
+        InOrder inOrder = inOrder(listener);
+        inOrder.verify(listener).testSetStarting(any());
+        ArgumentCaptor<ReportEntry> skipped = ArgumentCaptor.forClass(ReportEntry.class);
+        inOrder.verify(listener).testAssumptionFailure(skipped.capture());
+        inOrder.verify(listener).testSetCompleted(any());
+        inOrder.verifyNoMoreInteractions();
+        assertThat(skipped.getValue().getSourceName()).isEqualTo(MyTestClass.class.getName());
+        assertThat(skipped.getValue().getName()).isEqualTo(MY_NAMED_TEST_METHOD_NAME);
+    }
+
+    @Test
+    public void skippedClassReportsTheTestsOfNestedClassesAtAnyDepth() throws Exception {
+        EngineDescriptor engine = newEngineDescriptor();
+        TestDescriptor outer = newOuterClassDescriptor(engine);
+        outer.addChild(newMethodDescriptor(outer.getUniqueId().append("method", "a"), MY_TEST_METHOD_NAME));
+        TestDescriptor nested = newNestedClassDescriptor(outer);
+        nested.addChild(newMethodDescriptor(nested.getUniqueId().append("method", "b"), MY_NAMED_TEST_METHOD_NAME));
+        TestDescriptor deeper = newNestedClassDescriptor(nested);
+        deeper.addChild(newTemplateDescriptor(deeper.getUniqueId().append("test-template", "c"), String.class));
+        adapter.testPlanExecutionStarted(TestPlan.from(false, singleton(engine), CONFIG_PARAMS, OUTPUT_DIRECTORY));
+
+        adapter.executionStarted(TestIdentifier.from(engine));
+        adapter.executionSkipped(TestIdentifier.from(outer), "disabled");
+
+        InOrder inOrder = inOrder(listener);
+        inOrder.verify(listener).testSetStarting(any());
+        ArgumentCaptor<ReportEntry> skipped = ArgumentCaptor.forClass(ReportEntry.class);
+        inOrder.verify(listener, times(3)).testSkipped(skipped.capture());
+        inOrder.verify(listener).testSetCompleted(any());
+        inOrder.verifyNoMoreInteractions();
+        assertThat(skipped.getAllValues())
+                .extracting(ReportEntry::getName)
+                .containsExactlyInAnyOrder(
+                        MY_TEST_METHOD_NAME, MY_NAMED_TEST_METHOD_NAME, MY_TEST_METHOD_NAME + "(String)");
+        assertThat(skipped.getAllValues())
+                .extracting(ReportEntry::getSourceName)
+                .containsOnly(MyTestClass.class.getName());
+        assertThat(skipped.getAllValues()).extracting(ReportEntry::getMessage).containsOnly("disabled");
+    }
+
+    @Test
+    public void abortedMethodContainerWithoutInvocationsIsReportedAsSkipped() throws Exception {
+        EngineDescriptor engine = newEngineDescriptor();
+        TestDescriptor outer = newOuterClassDescriptor(engine);
+        TestDescriptor template = newTemplateDescriptor(outer.getUniqueId().append("test-template", "p"), String.class);
+        outer.addChild(template);
+        adapter.testPlanExecutionStarted(TestPlan.from(false, singleton(engine), CONFIG_PARAMS, OUTPUT_DIRECTORY));
+
+        TestAbortedException assumption = new TestAbortedException("no data");
+        adapter.executionStarted(TestIdentifier.from(engine));
+        adapter.executionStarted(TestIdentifier.from(outer));
+        adapter.executionStarted(TestIdentifier.from(template));
+        adapter.executionFinished(TestIdentifier.from(template), aborted(assumption));
+        adapter.executionFinished(TestIdentifier.from(outer), successful());
+
+        InOrder inOrder = inOrder(listener);
+        inOrder.verify(listener).testSetStarting(any());
+        ArgumentCaptor<ReportEntry> skipped = ArgumentCaptor.forClass(ReportEntry.class);
+        inOrder.verify(listener).testAssumptionFailure(skipped.capture());
+        inOrder.verify(listener).testSetCompleted(any());
+        inOrder.verifyNoMoreInteractions();
+        assertThat(skipped.getValue().getSourceName()).isEqualTo(MyTestClass.class.getName());
+        assertThat(skipped.getValue().getName()).isEqualTo(MY_TEST_METHOD_NAME + "(String)");
+        assertThat(skipped.getValue().getStackTraceWriter().getThrowable().getTarget())
+                .isSameAs(assumption);
+    }
+
+    @Test
+    public void abortedMethodContainerDoesNotCountTheInvocationsThatRanAgain() throws Exception {
+        EngineDescriptor engine = newEngineDescriptor();
+        TestDescriptor outer = newOuterClassDescriptor(engine);
+        TestDescriptor template = newTemplateDescriptor(outer.getUniqueId().append("test-template", "p"), String.class);
+        outer.addChild(template);
+        TestDescriptor invocation = newMethodDescriptor(
+                template.getUniqueId().append("test-template-invocation", "#1"), MY_TEST_METHOD_NAME);
+        template.addChild(invocation);
+        adapter.testPlanExecutionStarted(TestPlan.from(false, singleton(engine), CONFIG_PARAMS, OUTPUT_DIRECTORY));
+
+        adapter.executionStarted(TestIdentifier.from(engine));
+        adapter.executionStarted(TestIdentifier.from(outer));
+        adapter.executionStarted(TestIdentifier.from(template));
+        adapter.executionStarted(TestIdentifier.from(invocation));
+        adapter.executionFinished(TestIdentifier.from(invocation), successful());
+        adapter.executionFinished(TestIdentifier.from(template), aborted(new TestAbortedException("no more data")));
+        adapter.executionFinished(TestIdentifier.from(outer), successful());
+
+        verify(listener).testSucceeded(any());
+        verify(listener, never()).testAssumptionFailure(any());
+        verify(listener, never()).testSkipped(any());
+    }
+
+    @Test
+    public void abortedMethodContainerInAbortedClassIsSkippedOnlyOnce() throws Exception {
+        EngineDescriptor engine = newEngineDescriptor();
+        TestDescriptor outer = newOuterClassDescriptor(engine);
+        TestDescriptor template = newTemplateDescriptor(outer.getUniqueId().append("test-template", "p"), String.class);
+        outer.addChild(template);
+        adapter.testPlanExecutionStarted(TestPlan.from(false, singleton(engine), CONFIG_PARAMS, OUTPUT_DIRECTORY));
+
+        adapter.executionStarted(TestIdentifier.from(engine));
+        adapter.executionStarted(TestIdentifier.from(outer));
+        adapter.executionStarted(TestIdentifier.from(template));
+        adapter.executionFinished(TestIdentifier.from(template), aborted(new TestAbortedException("no data")));
+        adapter.executionFinished(TestIdentifier.from(outer), aborted(new TestAbortedException("after all")));
+
+        // the aborted @AfterAll must not add a synthetic initializationError skip
+        ArgumentCaptor<ReportEntry> skipped = ArgumentCaptor.forClass(ReportEntry.class);
+        verify(listener).testAssumptionFailure(skipped.capture());
+        assertThat(skipped.getValue().getName()).isEqualTo(MY_TEST_METHOD_NAME + "(String)");
+        verify(listener, never()).testSkipped(any());
+        verify(listener).testSetCompleted(any());
+    }
+
+    @Test
+    public void abortedMethodContainersWithTheSameSignatureInOuterAndNestedClassAreCountedApart() throws Exception {
+        EngineDescriptor engine = newEngineDescriptor();
+        TestDescriptor outer = newOuterClassDescriptor(engine);
+        TestDescriptor outerTemplate =
+                newTemplateDescriptor(outer.getUniqueId().append("test-template", "p"), String.class);
+        outer.addChild(outerTemplate);
+        TestDescriptor nested = newNestedClassDescriptor(outer);
+        TestDescriptor nestedTemplate =
+                newTemplateDescriptor(nested.getUniqueId().append("test-template", "p"), String.class);
+        nested.addChild(nestedTemplate);
+        adapter.testPlanExecutionStarted(TestPlan.from(false, singleton(engine), CONFIG_PARAMS, OUTPUT_DIRECTORY));
+
+        adapter.executionStarted(TestIdentifier.from(engine));
+        adapter.executionStarted(TestIdentifier.from(outer));
+        adapter.executionStarted(TestIdentifier.from(outerTemplate));
+        adapter.executionFinished(TestIdentifier.from(outerTemplate), aborted(new TestAbortedException("no data")));
+        adapter.executionStarted(TestIdentifier.from(nested));
+        adapter.executionStarted(TestIdentifier.from(nestedTemplate));
+        adapter.executionFinished(TestIdentifier.from(nestedTemplate), aborted(new TestAbortedException("no data")));
+        adapter.executionFinished(TestIdentifier.from(nested), successful());
+        adapter.executionFinished(TestIdentifier.from(outer), successful());
+
+        ArgumentCaptor<ReportEntry> skipped = ArgumentCaptor.forClass(ReportEntry.class);
+        verify(listener, times(2)).testAssumptionFailure(skipped.capture());
+        assertThat(skipped.getAllValues())
+                .extracting(ReportEntry::getName)
+                .containsOnly(MY_TEST_METHOD_NAME + "(String)");
+        // same class and name, so only the run id keeps them apart on the Maven side
+        assertThat(skipped.getAllValues()).extracting(ReportEntry::getTestRunId).doesNotHaveDuplicates();
+    }
+
+    @Test
+    public void skippedClassCountsMethodContainersWithTheSameSignatureInNestedClassesApart() throws Exception {
+        EngineDescriptor engine = newEngineDescriptor();
+        TestDescriptor outer = newOuterClassDescriptor(engine);
+        outer.addChild(newTemplateDescriptor(outer.getUniqueId().append("test-template", "p"), String.class));
+        TestDescriptor nested = newNestedClassDescriptor(outer);
+        nested.addChild(newTemplateDescriptor(nested.getUniqueId().append("test-template", "p"), String.class));
+        adapter.testPlanExecutionStarted(TestPlan.from(false, singleton(engine), CONFIG_PARAMS, OUTPUT_DIRECTORY));
+
+        adapter.executionStarted(TestIdentifier.from(engine));
+        adapter.executionSkipped(TestIdentifier.from(outer), "disabled");
+
+        ArgumentCaptor<ReportEntry> skipped = ArgumentCaptor.forClass(ReportEntry.class);
+        verify(listener, times(2)).testSkipped(skipped.capture());
+        assertThat(skipped.getAllValues())
+                .extracting(ReportEntry::getName)
+                .containsOnly(MY_TEST_METHOD_NAME + "(String)");
+        assertThat(skipped.getAllValues()).extracting(ReportEntry::getTestRunId).doesNotHaveDuplicates();
+    }
+
+    @Test
+    public void rerunOfAClassReportsItsSkippedMethodContainerUnderTheSameRunId() throws Exception {
+        EngineDescriptor engine = newEngineDescriptor();
+        TestDescriptor outer = newOuterClassDescriptor(engine);
+        TestDescriptor template = newTemplateDescriptor(outer.getUniqueId().append("test-template", "p"), String.class);
+        outer.addChild(template);
+        TestPlan plan = TestPlan.from(false, singleton(engine), CONFIG_PARAMS, OUTPUT_DIRECTORY);
+
+        adapter.testPlanExecutionStarted(plan);
+        adapter.executionStarted(TestIdentifier.from(outer));
+        adapter.executionSkipped(TestIdentifier.from(template), "disabled");
+        // like an @AfterAll that fails, so the whole class is rerun
+        adapter.executionFinished(TestIdentifier.from(outer), failed(new RuntimeException("AfterAll failed")));
+
+        adapter.setRunMode(RERUN_TEST_AFTER_FAILURE);
+        adapter.setRerunTestIds(singleton(outer.getUniqueId()));
+        adapter.reset();
+        adapter.testPlanExecutionStarted(plan);
+        adapter.executionStarted(TestIdentifier.from(outer));
+        adapter.executionSkipped(TestIdentifier.from(template), "disabled");
+        adapter.executionFinished(TestIdentifier.from(outer), successful());
+
+        ArgumentCaptor<ReportEntry> skipped = ArgumentCaptor.forClass(ReportEntry.class);
+        verify(listener, times(2)).testSkipped(skipped.capture());
+        assertThat(skipped.getAllValues().get(1).getTestRunId())
+                .isEqualTo(skipped.getAllValues().get(0).getTestRunId());
+    }
+
+    @Test
+    public void skippedClassCountsANestedParameterizedClassAsOneTest() throws Exception {
+        EngineDescriptor engine = newEngineDescriptor();
+        TestDescriptor outer = newOuterClassDescriptor(engine);
+        // JUnit drops the children of a @ParameterizedClass from the plan, they are only known once it runs
+        outer.addChild(
+                newClassContainer(outer.getUniqueId().append("class-template", "Inner"), MyNestedTestClass.class));
+        adapter.testPlanExecutionStarted(TestPlan.from(false, singleton(engine), CONFIG_PARAMS, OUTPUT_DIRECTORY));
+
+        adapter.executionStarted(TestIdentifier.from(engine));
+        adapter.executionSkipped(TestIdentifier.from(outer), "disabled");
+
+        ArgumentCaptor<ReportEntry> skipped = ArgumentCaptor.forClass(ReportEntry.class);
+        verify(listener).testSkipped(skipped.capture());
+        assertThat(skipped.getValue().getSourceName()).isEqualTo(MyTestClass.class.getName());
+        assertThat(skipped.getValue().getName()).isEqualTo(MyNestedTestClass.class.getSimpleName());
+    }
+
+    @Test
+    public void skippedParameterizedClassCountsAsOneTest() throws Exception {
+        EngineDescriptor engine = newEngineDescriptor();
+        TestDescriptor outer = newOuterClassDescriptor(engine);
+        // a @Disabled @Nested @ParameterizedClass: JUnit drops its children from the plan
+        outer.addChild(
+                newClassContainer(outer.getUniqueId().append("class-template", "Inner"), MyNestedTestClass.class));
+        adapter.testPlanExecutionStarted(TestPlan.from(false, singleton(engine), CONFIG_PARAMS, OUTPUT_DIRECTORY));
+
+        adapter.executionStarted(TestIdentifier.from(engine));
+        adapter.executionStarted(TestIdentifier.from(outer));
+        adapter.executionSkipped(
+                TestIdentifier.from(outer.getChildren().iterator().next()), "disabled");
+        // like an @AfterAll that hits an assumption
+        adapter.executionFinished(TestIdentifier.from(outer), aborted(new TestAbortedException("no cleanup")));
+
+        ArgumentCaptor<ReportEntry> skipped = ArgumentCaptor.forClass(ReportEntry.class);
+        verify(listener).testSkipped(skipped.capture());
+        assertThat(skipped.getValue().getName()).isEqualTo(MyNestedTestClass.class.getSimpleName());
+        verify(listener, never()).testAssumptionFailure(any());
+    }
+
+    @Test
+    public void skippedParameterizedClassInEachOuterInvocationIsCountedApart() throws Exception {
+        EngineDescriptor engine = newEngineDescriptor();
+        TestDescriptor outer = newParameterizedClassTemplateDescriptor(engine.getUniqueId());
+        engine.addChild(outer);
+        List<TestDescriptor> skippedInners = new ArrayList<>();
+        for (int i = 1; i <= 2; i++) {
+            TestDescriptor invocation = newParameterizedClassInvocationDescriptor(outer.getUniqueId(), i);
+            outer.addChild(invocation);
+            TestDescriptor inner = newClassContainer(
+                    invocation.getUniqueId().append("class-template", "Inner"), MyNestedTestClass.class);
+            invocation.addChild(inner);
+            skippedInners.add(inner);
+        }
+        adapter.testPlanExecutionStarted(TestPlan.from(false, singleton(engine), CONFIG_PARAMS, OUTPUT_DIRECTORY));
+
+        adapter.executionStarted(TestIdentifier.from(engine));
+        adapter.executionStarted(TestIdentifier.from(outer));
+        for (TestDescriptor inner : skippedInners) {
+            TestIdentifier invocation = TestIdentifier.from(inner.getParent().get());
+            adapter.executionStarted(invocation);
+            adapter.executionSkipped(TestIdentifier.from(inner), "disabled");
+            adapter.executionFinished(invocation, successful());
+        }
+        adapter.executionFinished(TestIdentifier.from(outer), successful());
+
+        // same class and same name in both invocations, so only the run id tells them apart
+        ArgumentCaptor<ReportEntry> skipped = ArgumentCaptor.forClass(ReportEntry.class);
+        verify(listener, times(2)).testSkipped(skipped.capture());
+        assertThat(skipped.getAllValues().get(1).getTestRunId())
+                .isNotEqualTo(skipped.getAllValues().get(0).getTestRunId());
+    }
+
+    @Test
+    public void rerunOfOneInvocationDoesNotCountItsAbortedContainer() throws Exception {
+        EngineDescriptor engine = newEngineDescriptor();
+        TestDescriptor outer = newOuterClassDescriptor(engine);
+        TestDescriptor template = newTemplateDescriptor(outer.getUniqueId().append("test-template", "p"), String.class);
+        outer.addChild(template);
+        TestDescriptor invocation = newMethodDescriptor(
+                template.getUniqueId().append("test-template-invocation", "#1"), MY_TEST_METHOD_NAME);
+        template.addChild(invocation);
+        adapter.testPlanExecutionStarted(TestPlan.from(false, singleton(engine), CONFIG_PARAMS, OUTPUT_DIRECTORY));
+        adapter.executionStarted(TestIdentifier.from(outer));
+        adapter.executionStarted(TestIdentifier.from(template));
+        adapter.executionStarted(TestIdentifier.from(invocation));
+        adapter.executionFinished(TestIdentifier.from(invocation), failed(new RuntimeException("#1 failed")));
+        adapter.executionFinished(TestIdentifier.from(template), successful());
+        adapter.executionFinished(TestIdentifier.from(outer), successful());
+
+        // only #1 is rerun, and this time the arguments source hits an assumption before giving any invocation
+        EngineDescriptor rerunEngine = newEngineDescriptor();
+        TestDescriptor rerunOuter = newOuterClassDescriptor(rerunEngine);
+        TestDescriptor rerunTemplate = newTemplateDescriptor(template.getUniqueId(), String.class);
+        rerunOuter.addChild(rerunTemplate);
+        adapter.setRunMode(RERUN_TEST_AFTER_FAILURE);
+        adapter.setRerunTestIds(singleton(invocation.getUniqueId()));
+        adapter.reset();
+        adapter.testPlanExecutionStarted(TestPlan.from(false, singleton(rerunEngine), CONFIG_PARAMS, OUTPUT_DIRECTORY));
+        adapter.executionStarted(TestIdentifier.from(rerunOuter));
+        adapter.executionStarted(TestIdentifier.from(rerunTemplate));
+        adapter.executionFinished(TestIdentifier.from(rerunTemplate), aborted(new TestAbortedException("down")));
+        adapter.executionFinished(TestIdentifier.from(rerunOuter), successful());
+
+        // the first run didn't count the container, so the rerun doesn't either
+        verify(listener, never()).testAssumptionFailure(any());
+    }
+
+    @Test
+    public void rerunOfAClassCountsItsAbortedMethodContainer() throws Exception {
+        EngineDescriptor engine = newEngineDescriptor();
+        TestDescriptor outer = newOuterClassDescriptor(engine);
+        TestDescriptor template = newTemplateDescriptor(outer.getUniqueId().append("test-template", "p"), String.class);
+        outer.addChild(template);
+        TestPlan plan = TestPlan.from(false, singleton(engine), CONFIG_PARAMS, OUTPUT_DIRECTORY);
+
+        adapter.testPlanExecutionStarted(plan);
+        adapter.executionStarted(TestIdentifier.from(outer));
+        // like a failing @BeforeAll: nothing in the class ran
+        adapter.executionFinished(TestIdentifier.from(outer), failed(new RuntimeException("BeforeAll failed")));
+
+        adapter.setRunMode(RERUN_TEST_AFTER_FAILURE);
+        adapter.setRerunTestIds(singleton(outer.getUniqueId()));
+        adapter.reset();
+        adapter.testPlanExecutionStarted(plan);
+        adapter.executionStarted(TestIdentifier.from(outer));
+        adapter.executionStarted(TestIdentifier.from(template));
+        adapter.executionFinished(TestIdentifier.from(template), aborted(new TestAbortedException("no data")));
+        adapter.executionFinished(TestIdentifier.from(outer), successful());
+
+        verify(listener).testAssumptionFailure(any());
+    }
+
+    @Test
+    public void abortedFactoryIsNotCountedAgainAfterItsAbortedDynamicContainer() throws Exception {
+        runFactoryAbortedAfterItsDynamicContainer(aborted(new TestAbortedException("A")));
+
+        verify(listener).testAssumptionFailure(any());
+    }
+
+    @Test
+    public void abortedFactoryIsNotCountedAfterItsFailedDynamicContainer() throws Exception {
+        runFactoryAbortedAfterItsDynamicContainer(failed(new IllegalStateException("A")));
+
+        verify(listener).testError(any());
+        verify(listener, never()).testAssumptionFailure(any());
+    }
+
+    private void runFactoryAbortedAfterItsDynamicContainer(TestExecutionResult containerResult) throws Exception {
+        EngineDescriptor engine = newEngineDescriptor();
+        TestDescriptor outer = newOuterClassDescriptor(engine);
+        TestDescriptor factory = newTemplateDescriptor(outer.getUniqueId().append("test-factory", "p"), String.class);
+        outer.addChild(factory);
+        // a dynamic container without a URI gets the MethodSource of its factory
+        TestDescriptor container =
+                new AbstractTestDescriptor(
+                        factory.getUniqueId().append("dynamic-container", "#1"),
+                        "A",
+                        MethodSource.from(MyTestClass.class.getDeclaredMethod(MY_TEST_METHOD_NAME, String.class))) {
+                    @Override
+                    public Type getType() {
+                        return CONTAINER;
+                    }
+                };
+        factory.addChild(container);
+        adapter.testPlanExecutionStarted(TestPlan.from(false, singleton(engine), CONFIG_PARAMS, OUTPUT_DIRECTORY));
+
+        adapter.executionStarted(TestIdentifier.from(engine));
+        adapter.executionStarted(TestIdentifier.from(outer));
+        adapter.executionStarted(TestIdentifier.from(factory));
+        adapter.executionStarted(TestIdentifier.from(container));
+        adapter.executionFinished(TestIdentifier.from(container), containerResult);
+        adapter.executionFinished(TestIdentifier.from(factory), aborted(new TestAbortedException("factory")));
+        adapter.executionFinished(TestIdentifier.from(outer), successful());
+    }
+
+    @Test
+    public void skippedTestIsNotCountedAgainWhenItsClassIsAborted() throws Exception {
+        EngineDescriptor engine = newEngineDescriptor();
+        TestDescriptor outer = newOuterClassDescriptor(engine);
+        TestDescriptor test = newMethodDescriptor(outer.getUniqueId().append("method", "a"), MY_TEST_METHOD_NAME);
+        outer.addChild(test);
+        adapter.testPlanExecutionStarted(TestPlan.from(false, singleton(engine), CONFIG_PARAMS, OUTPUT_DIRECTORY));
+
+        adapter.executionStarted(TestIdentifier.from(engine));
+        adapter.executionStarted(TestIdentifier.from(outer));
+        adapter.executionSkipped(TestIdentifier.from(test), "disabled");
+        // like an @AfterAll that hits an assumption
+        adapter.executionFinished(TestIdentifier.from(outer), aborted(new TestAbortedException("no cleanup")));
+
+        verify(listener).testSkipped(any());
+        verify(listener, never()).testAssumptionFailure(any());
+    }
+
+    @Test
+    public void failedMethodContainerIsNotCountedAgainWhenItsClassIsAborted() throws Exception {
+        EngineDescriptor engine = newEngineDescriptor();
+        TestDescriptor outer = newOuterClassDescriptor(engine);
+        TestDescriptor template = newTemplateDescriptor(outer.getUniqueId().append("test-template", "p"), String.class);
+        outer.addChild(template);
+        adapter.testPlanExecutionStarted(TestPlan.from(false, singleton(engine), CONFIG_PARAMS, OUTPUT_DIRECTORY));
+
+        adapter.executionStarted(TestIdentifier.from(engine));
+        adapter.executionStarted(TestIdentifier.from(outer));
+        adapter.executionStarted(TestIdentifier.from(template));
+        adapter.executionFinished(TestIdentifier.from(template), failed(new IllegalStateException("no arguments")));
+        adapter.executionFinished(TestIdentifier.from(outer), aborted(new TestAbortedException("no cleanup")));
+
+        verify(listener).testError(any());
+        verify(listener, never()).testAssumptionFailure(any());
     }
 
     @Test
@@ -1210,6 +1974,81 @@ public class RunListenerAdapterTest {
         assertEquals("Run a dummy cucumber test", entry.getName());
     }
 
+    private void executeSuccessfully(TestDescriptor descriptor) {
+        TestIdentifier identifier = TestIdentifier.from(descriptor);
+        adapter.executionStarted(identifier);
+        for (TestDescriptor child : descriptor.getChildren()) {
+            executeSuccessfully(child);
+        }
+        adapter.executionFinished(identifier, successful());
+    }
+
+    private void assertOneTestSetFor(Class<?> testClass, int testCount) {
+        InOrder inOrder = inOrder(listener);
+        ArgumentCaptor<TestSetReportEntry> started = ArgumentCaptor.forClass(TestSetReportEntry.class);
+        inOrder.verify(listener).testSetStarting(started.capture());
+        ArgumentCaptor<ReportEntry> succeeded = ArgumentCaptor.forClass(ReportEntry.class);
+        inOrder.verify(listener, times(testCount)).testSucceeded(succeeded.capture());
+        ArgumentCaptor<TestSetReportEntry> completed = ArgumentCaptor.forClass(TestSetReportEntry.class);
+        inOrder.verify(listener).testSetCompleted(completed.capture());
+        verify(listener).testSetStarting(any());
+        verify(listener).testSetCompleted(any());
+
+        assertThat(started.getValue().getSourceName()).isEqualTo(testClass.getName());
+        assertThat(completed.getValue().getSourceName()).isEqualTo(testClass.getName());
+        assertThat(succeeded.getAllValues())
+                .extracting(ReportEntry::getSourceName)
+                .containsOnly(testClass.getName());
+    }
+
+    private static TestDescriptor newOuterClassDescriptor(EngineDescriptor engine) {
+        TestDescriptor outer =
+                newClassContainer(engine.getUniqueId().append("class", MyTestClass.class.getName()), MyTestClass.class);
+        engine.addChild(outer);
+        return outer;
+    }
+
+    private static TestDescriptor newNestedClassDescriptor(TestDescriptor outer) {
+        TestDescriptor nested = newClassContainer(
+                outer.getUniqueId().append("nested-class", MyNestedTestClass.class.getSimpleName()),
+                MyNestedTestClass.class);
+        outer.addChild(nested);
+        return nested;
+    }
+
+    private static TestDescriptor newResourceTest(TestDescriptor parent, String resource) {
+        TestDescriptor test =
+                new AbstractTestDescriptor(
+                        parent.getUniqueId().append("dynamic-test", resource),
+                        resource,
+                        ClasspathResourceSource.from(resource)) {
+                    @Override
+                    public Type getType() {
+                        return Type.TEST;
+                    }
+                };
+        parent.addChild(test);
+        return test;
+    }
+
+    private static TestDescriptor newClassContainer(UniqueId uniqueId, Class<?> testClass) {
+        return new AbstractTestDescriptor(uniqueId, testClass.getSimpleName(), ClassSource.from(testClass)) {
+            @Override
+            public Type getType() {
+                return CONTAINER;
+            }
+        };
+    }
+
+    private static TestDescriptor newContainer(UniqueId uniqueId, String displayName) {
+        return new AbstractTestDescriptor(uniqueId, displayName) {
+            @Override
+            public Type getType() {
+                return CONTAINER;
+            }
+        };
+    }
+
     private static TestDescriptor newParameterizedClassTemplateDescriptor(UniqueId engineId) {
         return new ClassTestDescriptor(
                 engineId.append("class-template", MyTestClass.class.getName()),
@@ -1282,6 +2121,16 @@ public class RunListenerAdapterTest {
                 new DefaultJupiterConfiguration(CONFIG_PARAMS, OUTPUT_DIRECTORY));
     }
 
+    private static TestDescriptor newTemplateDescriptor(UniqueId uniqueId, Class<?>... parameterTypes)
+            throws Exception {
+        return new TestTemplateTestDescriptor(
+                uniqueId,
+                MyTestClass.class,
+                MyTestClass.class.getDeclaredMethod(MY_TEST_METHOD_NAME, parameterTypes),
+                Collections::emptyList,
+                new DefaultJupiterConfiguration(CONFIG_PARAMS, OUTPUT_DIRECTORY));
+    }
+
     private static TestIdentifier newClassIdentifier() {
         return TestIdentifier.from(newClassDescriptor());
     }
@@ -1299,6 +2148,13 @@ public class RunListenerAdapterTest {
     private static TestDescriptor newClassDescriptor() {
         return new ClassTestDescriptor(
                 UniqueId.root("class", MyTestClass.class.getName()),
+                MyTestClass.class,
+                new DefaultJupiterConfiguration(CONFIG_PARAMS, OUTPUT_DIRECTORY));
+    }
+
+    private static TestDescriptor newClassDescriptor(UniqueId parentId) {
+        return new ClassTestDescriptor(
+                parentId.append("class", MyTestClass.class.getName()),
                 MyTestClass.class,
                 new DefaultJupiterConfiguration(CONFIG_PARAMS, OUTPUT_DIRECTORY));
     }
@@ -1389,6 +2245,8 @@ public class RunListenerAdapterTest {
 
     private static class MySuiteClass {}
 
+    private static class MyNestedTestClass {}
+
     static class TestMethodTestDescriptorWithDisplayName extends AbstractTestDescriptor {
         private TestMethodTestDescriptorWithDisplayName(
                 UniqueId uniqueId, Class<?> testClass, Method testMethod, String displayName) {
@@ -1406,5 +2264,11 @@ public class RunListenerAdapterTest {
         Field field = target.getClass().getDeclaredField(fieldName);
         field.setAccessible(true);
         return (T) field.get(target);
+    }
+
+    private List<String> indexedTestIds() throws Exception {
+        Map<ClassMethod, Long> indexes =
+                getInternalState(getInternalState(adapter, "classMethodIndexer"), "testIdMapping");
+        return indexes.keySet().stream().map(ClassMethod::getMethod).collect(toList());
     }
 }

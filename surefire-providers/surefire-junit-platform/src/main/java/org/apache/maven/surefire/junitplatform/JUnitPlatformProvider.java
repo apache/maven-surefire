@@ -22,7 +22,7 @@ import java.io.IOException;
 import java.io.StringReader;
 import java.io.UncheckedIOException;
 import java.lang.annotation.Annotation;
-import java.lang.reflect.Method;
+import java.lang.reflect.AnnotatedElement;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -34,6 +34,7 @@ import java.util.Properties;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
 import java.util.logging.Logger;
 import java.util.stream.Collectors;
 
@@ -52,10 +53,14 @@ import org.apache.maven.surefire.api.testset.TestSetFailedException;
 import org.apache.maven.surefire.api.util.ReflectionUtils;
 import org.apache.maven.surefire.api.util.ScanResult;
 import org.apache.maven.surefire.api.util.TestsToRun;
-import org.apache.maven.surefire.shared.utils.StringUtils;
+import org.apache.maven.surefire.shared.lang3.StringUtils;
+import org.junit.platform.commons.JUnitException;
+import org.junit.platform.engine.ConfigurationParameters;
 import org.junit.platform.engine.DiscoverySelector;
 import org.junit.platform.engine.Filter;
 import org.junit.platform.engine.FilterResult;
+import org.junit.platform.engine.TestDescriptor;
+import org.junit.platform.engine.TestSource;
 import org.junit.platform.engine.UniqueId;
 import org.junit.platform.engine.discovery.ClassNameFilter;
 import org.junit.platform.engine.support.descriptor.ClassSource;
@@ -79,6 +84,7 @@ import static org.apache.maven.surefire.api.booter.ProviderParameterNames.EXCLUD
 import static org.apache.maven.surefire.api.booter.ProviderParameterNames.GROUPS_PROP;
 import static org.apache.maven.surefire.api.booter.ProviderParameterNames.INCLUDES_SCAN_LIST;
 import static org.apache.maven.surefire.api.booter.ProviderParameterNames.INCLUDE_JUNIT5_ENGINES_PROP;
+import static org.apache.maven.surefire.api.booter.ProviderParameterNames.JUNIT4_ONLY_DETECTED;
 import static org.apache.maven.surefire.api.booter.ProviderParameterNames.JUNIT_VINTAGE_DETECTED;
 import static org.apache.maven.surefire.api.booter.ProviderParameterNames.RUN_ORDER_PROP;
 import static org.apache.maven.surefire.api.booter.ProviderParameterNames.RUN_ORDER_RANDOM_SEED_PROP;
@@ -88,7 +94,7 @@ import static org.apache.maven.surefire.api.report.RunMode.RERUN_TEST_AFTER_FAIL
 import static org.apache.maven.surefire.api.testset.TestListResolver.optionallyWildcardFilter;
 import static org.apache.maven.surefire.api.util.TestsToRun.fromClass;
 import static org.apache.maven.surefire.api.util.internal.ConcurrencyUtils.runIfZeroCountDown;
-import static org.apache.maven.surefire.shared.utils.StringUtils.isBlank;
+import static org.apache.maven.surefire.shared.lang3.StringUtils.isBlank;
 import static org.junit.platform.engine.discovery.DiscoverySelectors.selectClass;
 import static org.junit.platform.engine.discovery.DiscoverySelectors.selectUniqueId;
 import static org.junit.platform.launcher.core.LauncherDiscoveryRequestBuilder.request;
@@ -103,13 +109,26 @@ public class JUnitPlatformProvider extends AbstractProvider {
 
     private static final String JUNIT_RANDOM_SEED = "junit.jupiter.execution.order.random.seed";
 
+    static final String METHOD_ORDER_DEFAULT = "junit.jupiter.testmethod.order.default";
+
+    static final String CLASS_ORDER_DEFAULT = "junit.jupiter.testclass.order.default";
+
+    private static final String VINTAGE_ENGINE_ID = "junit-vintage";
+
+    private static final String TESTNG_ENGINE_ID = "testng";
+
     private final ProviderParameters parameters;
 
     private final LauncherSessionFactory launcherSessionFactory;
 
     private final Filter<?>[] filters;
 
+    private Set<String> enclosingClassNames;
+
     private Map<String, String> configurationParameters = new HashMap<>();
+
+    // groups only TestNG can use, we warn about them when the tests start
+    private final List<String> testNgOnlyGroups = new ArrayList<>();
 
     private final CommandChainReader commandsReader;
 
@@ -121,11 +140,11 @@ public class JUnitPlatformProvider extends AbstractProvider {
         this.parameters = parameters;
         this.launcherSessionFactory = launcherSessionFactory;
         filters = newFilters();
-        setupRunOrder();
         parameters.getProviderProperties().entrySet().stream()
                 .filter(entry -> entry.getKey().startsWith("junit.vintage.execution.parallel"))
                 .forEach(entry -> getConfigurationParameters().put(entry.getKey(), entry.getValue()));
         getConfigurationParameters().putAll(newConfigurationParameters());
+        setupRunOrder();
 
         // don't start a thread in CommandReader while we are in in-plugin process
         commandsReader = parameters.isInsideFork() ? parameters.getCommandReader() : null;
@@ -164,29 +183,43 @@ public class JUnitPlatformProvider extends AbstractProvider {
         String runOrder = parameters.getProviderProperties().get(RUN_ORDER_PROP);
         if (runOrder != null) {
             if (runOrder.equals("random")) {
-                getConfigurationParameters()
-                        .put("junit.jupiter.testmethod.order.default", "org.junit.jupiter.api.MethodOrderer$Random");
-                getConfigurationParameters()
-                        .put("junit.jupiter.testclass.order.default", "org.junit.jupiter.api.ClassOrderer$Random");
+                // DefaultRunOrderCalculator already shuffled the discovered test classes with this seed
+                // before they reached this provider, so only Jupiter's method orderer is configured here --
+                // configuring Jupiter's own class orderer too would shuffle the same classes a second time,
+                // which restricts the final class order to permutation squares instead of a uniformly random
+                // order (with two classes, they would never swap). See #3544.
+                setDefaultOrderers("org.junit.jupiter.api.MethodOrderer$Random", null);
                 Optional.ofNullable(parameters.getProviderProperties().get(RUN_ORDER_RANDOM_SEED_PROP))
-                        .ifPresent(seed -> getConfigurationParameters().put(JUNIT_RANDOM_SEED, seed));
+                        .ifPresent(seed -> getConfigurationParameters().putIfAbsent(JUNIT_RANDOM_SEED, seed));
             } else if (runOrder.equals("alphabetical")) {
-                getConfigurationParameters()
-                        .put(
-                                "junit.jupiter.testmethod.order.default",
-                                "org.junit.jupiter.api.MethodOrderer$MethodName");
-                getConfigurationParameters()
-                        .put("junit.jupiter.testclass.order.default", "org.junit.jupiter.api.ClassOrderer$ClassName");
+                setDefaultOrderers(
+                        "org.junit.jupiter.api.MethodOrderer$MethodName",
+                        "org.junit.jupiter.api.ClassOrderer$ClassName");
             } else if (runOrder.equals("reversealphabetical")) {
-                getConfigurationParameters()
-                        .put(
-                                "junit.jupiter.testmethod.order.default",
-                                "org.apache.maven.surefire.junitplatform.ReverseOrdering$ReverseMethodOrder");
-                getConfigurationParameters()
-                        .put(
-                                "junit.jupiter.testclass.order.default",
-                                "org.apache.maven.surefire.junitplatform.ReverseOrdering$ReverseClassOrder");
+                setDefaultOrderers(
+                        "org.apache.maven.surefire.junitplatform.ReverseOrdering$ReverseMethodOrder",
+                        "org.apache.maven.surefire.junitplatform.ReverseOrdering$ReverseClassOrder");
             }
+        }
+    }
+
+    /**
+     * Sets the JUnit orderers for runOrder, unless one is already set (Quarkus sets its own, for example).
+     * A {@code null} classOrderer leaves Jupiter's class order alone, for when Surefire has already ordered
+     * the classes itself.
+     */
+    private void setDefaultOrderers(String methodOrderer, String classOrderer) {
+        // what JUnit finds by itself: system properties and junit-platform.properties
+        ConfigurationParameters configuredElsewhere = request().build().getConfigurationParameters();
+        setOrdererIfMissing(METHOD_ORDER_DEFAULT, methodOrderer, configuredElsewhere);
+        if (classOrderer != null) {
+            setOrdererIfMissing(CLASS_ORDER_DEFAULT, classOrderer, configuredElsewhere);
+        }
+    }
+
+    private void setOrdererIfMissing(String key, String orderer, ConfigurationParameters configuredElsewhere) {
+        if (!configuredElsewhere.get(key).isPresent()) {
+            getConfigurationParameters().putIfAbsent(key, orderer);
         }
     }
 
@@ -202,6 +235,7 @@ public class JUnitPlatformProvider extends AbstractProvider {
         ReporterFactory reporterFactory = parameters.getReporterFactory();
         final RunResult runResult;
         TestReportListener<TestOutputReportEntry> runListener = reporterFactory.createTestReportListener();
+        warnAboutTestNgOnlyGroups(runListener);
         CancellationTokenAdapter cancellationToken = CancellationTokenAdapter.tryCreate();
         Stoppable stoppable = prepareFailFastSupport(cancellationToken, runListener);
         RunListenerAdapter adapter = new RunListenerAdapter(runListener, stoppable);
@@ -224,6 +258,13 @@ public class JUnitPlatformProvider extends AbstractProvider {
             runResult = reporterFactory.close();
         }
         return runResult;
+    }
+
+    void warnAboutTestNgOnlyGroups(ConsoleLogger logger) {
+        if (!testNgOnlyGroups.isEmpty()) {
+            logger.warning("These groups are not valid JUnit tag expressions, so they only filter TestNG tests: "
+                    + String.join(", ", testNgOnlyGroups));
+        }
     }
 
     private static void setupJunitLogger() {
@@ -273,7 +314,7 @@ public class JUnitPlatformProvider extends AbstractProvider {
         testExecutionListeners.add(adapter);
         testExecutionListeners.addAll(createTestExecutionListeners());
 
-        if (testsToRun.allowEagerReading()) {
+        if (testsToRun.allowEagerReading() && !runsOneClassAtATime()) {
             List<DiscoverySelector> selectors = new ArrayList<>();
             testsToRun.iterator().forEachRemaining(c -> selectors.add(selectClass(c.getName())));
 
@@ -285,6 +326,25 @@ public class JUnitPlatformProvider extends AbstractProvider {
                 launcher.execute(builder.build(), testExecutionListeners.toArray(new TestExecutionListener[0]));
             });
         }
+    }
+
+    /**
+     * JUnit 3 and 4 classes run one at a time, as they did up to 3.5.x. Running them all together keeps every
+     * test in memory, which is too much for big suites (#3511). Classes running in parallel still run together.
+     */
+    private boolean runsOneClassAtATime() {
+        if (!Boolean.parseBoolean(parameters.getProviderProperties().get(JUNIT4_ONLY_DETECTED))) {
+            return false;
+        }
+        // read the flags as JUnit does: POM settings first, then system properties and junit-platform.properties
+        ConfigurationParameters configuration = newRequest().build().getConfigurationParameters();
+        boolean enabled = configuration
+                .getBoolean("junit.vintage.execution.parallel.enabled")
+                .orElse(false);
+        boolean classes = configuration
+                .getBoolean("junit.vintage.execution.parallel.classes")
+                .orElse(false);
+        return !(enabled && classes);
     }
 
     /**
@@ -414,36 +474,15 @@ public class JUnitPlatformProvider extends AbstractProvider {
                     excludesList.map(Collections::singletonList).orElse(Collections.emptyList()));
             String includedReason = "Included by includes/excludes " + scanListResolver;
             String excludedReason = "Not included by includes/excludes " + scanListResolver;
-            Set<String> enclosingClassNames = getEnclosingClassNames();
             ClassNameFilter classNameFilter =
                     className -> scanListResolver.shouldRun(TestListResolver.toClassFileName(className), null)
                             ? FilterResult.included(includedReason)
                             : FilterResult.excluded(excludedReason);
-            filters.add(includeEnclosingClasses(classNameFilter, enclosingClassNames));
+            filters.add(includeEnclosingClasses(classNameFilter));
         }
 
-        boolean useTestNG = parameters.getProviderProperties().get("testng.version") != null;
+        filters.addAll(newGroupFilters());
 
-        if (!Boolean.parseBoolean(parameters.getProviderProperties().get(JUNIT_VINTAGE_DETECTED)) && !useTestNG) {
-            getPropertiesList(GROUPS_PROP).map(TagFilter::includeTags).ifPresent(filters::add);
-            getPropertiesList(EXCLUDEDGROUPS_PROP).map(TagFilter::excludeTags).ifPresent(filters::add);
-        } else if (!useTestNG) {
-            Optional<Class<?>> categoryClass = getCategoryClass();
-            if (categoryClass.isPresent()) {
-                getPropertiesList(GROUPS_PROP)
-                        .map(strings -> getIncludeCategoryFilter(strings, categoryClass))
-                        .ifPresent(filters::add);
-            }
-        }
-
-        if (!useTestNG) {
-            Optional<Class<?>> categoryClass = getCategoryClass();
-            if (categoryClass.isPresent()) {
-                getPropertiesList(EXCLUDEDGROUPS_PROP)
-                        .map(strings -> getExcludeCategoryFilter(strings, categoryClass))
-                        .ifPresent(filters::add);
-            }
-        }
         of(optionallyWildcardFilter(parameters.getTestRequest().getTestListResolver()))
                 .filter(f -> !f.isEmpty())
                 .filter(f -> !f.isWildcard())
@@ -461,31 +500,119 @@ public class JUnitPlatformProvider extends AbstractProvider {
         return filters.toArray(new Filter<?>[0]);
     }
 
-    private Set<String> getEnclosingClassNames() {
-        Set<String> enclosingClassNames = new LinkedHashSet<>();
-        ScanResult scanResult = parameters.getScanResult();
-        for (int i = 0; i < scanResult.size(); i++) {
-            String className = scanResult.getClassName(i);
-            Class<?> testClass;
-            try {
-                testClass = parameters.getTestClassLoader().loadClass(className);
-            } catch (ClassNotFoundException e) {
-                throw new RuntimeException("Unable to create test class '" + className + "'", e);
+    /**
+     * Builds the filters for groups and excludedGroups. TestNG tests are left alone, TestNG gets the groups too
+     * and filters its own tests.
+     */
+    private List<PostDiscoveryFilter> newGroupFilters() {
+        Optional<PostDiscoveryFilter> includeTags =
+                getTagExpressions(GROUPS_PROP).map(TagFilter::includeTags);
+        Optional<PostDiscoveryFilter> excludeTags =
+                getTagExpressions(EXCLUDEDGROUPS_PROP).map(TagFilter::excludeTags);
+        Optional<Class<?>> categoryClass = getCategoryClass();
+        List<PostDiscoveryFilter> groupFilters = new ArrayList<>();
+        if (!Boolean.parseBoolean(parameters.getProviderProperties().get(JUNIT_VINTAGE_DETECTED))) {
+            includeTags.ifPresent(groupFilters::add);
+            excludeTags.ifPresent(groupFilters::add);
+            if (categoryClass.isPresent()) {
+                getPropertiesList(EXCLUDEDGROUPS_PROP)
+                        .map(strings -> byEngine(
+                                getExcludeCategoryFilter(strings, categoryClass),
+                                descriptor -> FilterResult.included("Not a JUnit 4 test")))
+                        .ifPresent(groupFilters::add);
             }
-            for (Class<?> enclosingClass = testClass.getEnclosingClass();
-                    enclosingClass != null;
-                    enclosingClass = enclosingClass.getEnclosingClass()) {
-                enclosingClassNames.add(enclosingClass.getName());
+        } else if (categoryClass.isPresent()) {
+            // JUnit 4 tests use @Category, all other tests use tags (#3468, #3503)
+            PostDiscoveryFilter noTagExpression = descriptor -> FilterResult.included("No tag expression to match");
+            getPropertiesList(GROUPS_PROP)
+                    .map(strings -> byEngine(
+                            getIncludeCategoryFilter(strings, categoryClass), includeTags.orElse(noTagExpression)))
+                    .ifPresent(groupFilters::add);
+            getPropertiesList(EXCLUDEDGROUPS_PROP)
+                    .map(strings -> byEngine(
+                            getExcludeCategoryFilter(strings, categoryClass), excludeTags.orElse(noTagExpression)))
+                    .ifPresent(groupFilters::add);
+        }
+        return groupFilters.stream()
+                .map(JUnitPlatformProvider::leaveTestNgTestsAlone)
+                .collect(toList());
+    }
+
+    /**
+     * Returns the groups JUnit can parse as tag expressions. With TestNG, a group can also be a regular expression
+     * JUnit can't parse, like {@code (?!slow).*}. We leave those to TestNG instead of failing the run.
+     */
+    private Optional<List<String>> getTagExpressions(String key) {
+        Optional<List<String>> groups = getPropertiesList(key);
+        if (!groups.isPresent() || parameters.getProviderProperties().get("testng.version") == null) {
+            return groups;
+        }
+        List<String> tagExpressions = new ArrayList<>();
+        for (String group : groups.get()) {
+            if (isTagExpression(group)) {
+                tagExpressions.add(group);
+            } else {
+                testNgOnlyGroups.add(group);
             }
+        }
+        return tagExpressions.isEmpty() ? empty() : of(tagExpressions);
+    }
+
+    private static boolean isTagExpression(String group) {
+        try {
+            TagFilter.includeTags(group);
+            return true;
+        } catch (JUnitException e) {
+            // not PreconditionViolationException, JUnit 5.4 and older don't have it
+            return false;
+        }
+    }
+
+    /**
+     * Gives back the names of the classes that enclose a scanned class. They are only looked up the first time
+     * someone asks, because most runs never need them.
+     */
+    private synchronized Set<String> getEnclosingClassNames() {
+        if (enclosingClassNames == null) {
+            enclosingClassNames = findEnclosingClassNames();
         }
         return enclosingClassNames;
     }
 
-    private static ClassNameFilter includeEnclosingClasses(
-            ClassNameFilter classNameFilter, Set<String> enclosingClassNames) {
-        return className -> enclosingClassNames.contains(className)
-                ? FilterResult.included("Enclosing class of an included test class")
-                : classNameFilter.apply(className);
+    private Set<String> findEnclosingClassNames() {
+        Set<String> names = new LinkedHashSet<>();
+        ScanResult scanResult = parameters.getScanResult();
+        for (int i = 0; i < scanResult.size(); i++) {
+            String className = scanResult.getClassName(i);
+            try {
+                Class<?> testClass = parameters.getTestClassLoader().loadClass(className);
+                for (Class<?> enclosingClass = testClass.getEnclosingClass();
+                        enclosingClass != null;
+                        enclosingClass = enclosingClass.getEnclosingClass()) {
+                    names.add(enclosingClass.getName());
+                }
+            } catch (ClassNotFoundException | LinkageError e) {
+                // Java 8 and 11 can throw an IllegalAccessError here (#3511), so use the class name instead.
+                addEnclosingClassNamesFromBinaryName(className, names);
+            }
+        }
+        return names;
+    }
+
+    private static void addEnclosingClassNamesFromBinaryName(String className, Set<String> names) {
+        for (int dollar = className.lastIndexOf('$'); dollar > 0; dollar = className.lastIndexOf('$', dollar - 1)) {
+            names.add(className.substring(0, dollar));
+        }
+    }
+
+    private ClassNameFilter includeEnclosingClasses(ClassNameFilter classNameFilter) {
+        return className -> {
+            FilterResult result = classNameFilter.apply(className);
+            if (result.included() || !getEnclosingClassNames().contains(className)) {
+                return result;
+            }
+            return FilterResult.included("Enclosing class of an included test class");
+        };
     }
 
     Filter<?>[] getFilters() {
@@ -493,79 +620,70 @@ public class JUnitPlatformProvider extends AbstractProvider {
     }
 
     PostDiscoveryFilter getIncludeCategoryFilter(List<String> categories, Optional<Class<?>> categoryClass) {
-
-        return testDescriptor -> {
-            Optional<MethodSource> methodSource = testDescriptor
-                    .getSource()
-                    .filter(testSource -> testSource instanceof MethodSource)
-                    .map(testSource -> (MethodSource) testSource);
-            boolean hasCategoryClass = false, hasCategoryMethod = false;
-            if (methodSource.isPresent()) {
-                if (categoryClass.isPresent()) {
-                    hasCategoryMethod = hasCategoryAnnotationValue(
-                                    methodSource.get().getJavaMethod(), categoryClass.orElse(null), categories)
-                            || hasCategoryAnnotationValue(
-                                    methodSource.get().getJavaClass(), categoryClass.orElse(null), categories);
-                }
-            }
-
-            Optional<ClassSource> classSource = testDescriptor
-                    .getSource()
-                    .filter(testSource -> testSource instanceof ClassSource)
-                    .map(testSource -> (ClassSource) testSource);
-            if (classSource.isPresent()) {
-                if (categoryClass.isPresent()) {
-                    hasCategoryClass = hasCategoryAnnotationValue(
-                            classSource.get().getJavaClass(), categoryClass.orElse(null), categories);
-                }
-            }
-
-            return hasCategoryClass || hasCategoryMethod
-                    ? FilterResult.included("Category found")
-                    : FilterResult.excluded("Does not have category annotation");
-        };
+        return testDescriptor -> hasCategory(testDescriptor, categoryClass, categories)
+                ? FilterResult.included("Category found")
+                : FilterResult.excluded("Does not have category annotation");
     }
 
     PostDiscoveryFilter getExcludeCategoryFilter(List<String> categories, Optional<Class<?>> categoryClass) {
-
-        return testDescriptor -> {
-            Optional<MethodSource> methodSource = testDescriptor
-                    .getSource()
-                    .filter(testSource -> testSource instanceof MethodSource)
-                    .map(testSource -> (MethodSource) testSource);
-            boolean hasCategoryClass = false, hasCategoryMethod = false;
-            if (methodSource.isPresent()) {
-                if (categoryClass.isPresent()) {
-                    hasCategoryMethod = hasCategoryAnnotationValue(
-                                    methodSource.get().getJavaMethod(), categoryClass.orElse(null), categories)
-                            || hasCategoryAnnotationValue(
-                                    methodSource.get().getJavaClass(), categoryClass.orElse(null), categories);
-                }
-            }
-
-            Optional<ClassSource> classSource = testDescriptor
-                    .getSource()
-                    .filter(testSource -> testSource instanceof ClassSource)
-                    .map(testSource -> (ClassSource) testSource);
-            if (classSource.isPresent()) {
-                if (categoryClass.isPresent()) {
-                    hasCategoryClass = hasCategoryAnnotationValue(
-                            classSource.get().getJavaClass(), categoryClass.orElse(null), categories);
-                }
-            }
-
-            return hasCategoryClass || hasCategoryMethod
-                    ? FilterResult.excluded("Does have exclude category annotation")
-                    : FilterResult.included("Does not have category excluded found");
-        };
+        return testDescriptor -> hasCategory(testDescriptor, categoryClass, categories)
+                ? FilterResult.excluded("Does have exclude category annotation")
+                : FilterResult.included("Does not have category excluded found");
     }
 
-    private boolean hasCategoryAnnotationValue(Class<?> clazz, Class<?> categoryClass, List<String> categories) {
-        return hasCategoryAnnotationValue(clazz.getAnnotations(), categoryClass, categories);
+    /**
+     * Uses the first filter for JUnit 4 tests and the second one for everything else.
+     */
+    private static PostDiscoveryFilter byEngine(PostDiscoveryFilter vintageFilter, PostDiscoveryFilter otherFilter) {
+        return testDescriptor -> isFromEngine(testDescriptor, VINTAGE_ENGINE_ID)
+                ? vintageFilter.apply(testDescriptor)
+                : otherFilter.apply(testDescriptor);
     }
 
-    private boolean hasCategoryAnnotationValue(Method method, Class<?> categoryClass, List<String> categories) {
-        return hasCategoryAnnotationValue(method.getAnnotations(), categoryClass, categories);
+    /**
+     * TestNG tests always pass here, TestNG checks their groups itself.
+     */
+    private static PostDiscoveryFilter leaveTestNgTestsAlone(PostDiscoveryFilter filter) {
+        return testDescriptor -> isFromEngine(testDescriptor, TESTNG_ENGINE_ID)
+                ? FilterResult.included("TestNG matches the groups itself")
+                : filter.apply(testDescriptor);
+    }
+
+    private static boolean isFromEngine(TestDescriptor testDescriptor, String engineId) {
+        return testDescriptor
+                .getUniqueId()
+                .getEngineId()
+                .filter(engineId::equals)
+                .isPresent();
+    }
+
+    private boolean hasCategory(
+            TestDescriptor testDescriptor, Optional<Class<?>> categoryClass, List<String> categories) {
+        if (!categoryClass.isPresent()) {
+            return false;
+        }
+        TestSource source = testDescriptor.getSource().orElse(null);
+        if (source instanceof MethodSource) {
+            MethodSource methodSource = (MethodSource) source;
+            return hasCategoryAnnotationValue(methodSource::getJavaMethod, categoryClass.get(), categories)
+                    || hasCategoryAnnotationValue(methodSource::getJavaClass, categoryClass.get(), categories);
+        }
+        if (source instanceof ClassSource) {
+            return hasCategoryAnnotationValue(((ClassSource) source)::getJavaClass, categoryClass.get(), categories);
+        }
+        return false;
+    }
+
+    private boolean hasCategoryAnnotationValue(
+            Supplier<? extends AnnotatedElement> element, Class<?> categoryClass, List<String> categories) {
+        AnnotatedElement annotatedElement;
+        try {
+            annotatedElement = element.get();
+        } catch (RuntimeException e) {
+            // not always real code, a Spock feature name is not a Java method
+            return false;
+        }
+        return hasCategoryAnnotationValue(annotatedElement.getAnnotations(), categoryClass, categories);
     }
 
     private boolean hasCategoryAnnotationValue(

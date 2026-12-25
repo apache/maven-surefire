@@ -22,7 +22,7 @@ import java.io.File;
 import java.net.URL;
 
 import org.apache.maven.surefire.api.provider.AbstractProvider;
-import org.apache.maven.surefire.shared.utils.io.FileUtils;
+import org.apache.maven.surefire.shared.io.FileUtils;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -39,7 +39,7 @@ public class IsolatedClassLoaderTest {
     public void prepareClassLoader() throws Exception {
         classLoader = new IsolatedClassLoader(null, false, "role");
 
-        String[] files = FileUtils.fileRead(new File("target/test-classpath/cp.txt"), "UTF-8")
+        String[] files = FileUtils.readFileToString(new File("target/test-classpath/cp.txt"), "UTF-8")
                 .split(pathSeparator);
 
         for (String file : files) {
@@ -54,5 +54,28 @@ public class IsolatedClassLoaderTest {
         assertThat(isolatedClass).isNotNull();
         assertThat(isolatedClass.getName()).isEqualTo(AbstractProvider.class.getName());
         assertThat(isolatedClass).isNotSameAs(AbstractProvider.class);
+    }
+
+    @Test
+    public void shouldFallBackToGivenParentWithChildDelegation() throws Exception {
+        ClassLoader parent = new ClassLoader(null) {
+            @Override
+            protected Class<?> findClass(String name) throws ClassNotFoundException {
+                if ("only.in.Parent".equals(name)) {
+                    return AbstractProvider.class;
+                }
+                throw new ClassNotFoundException(name);
+            }
+        };
+        IsolatedClassLoader childFirst = new IsolatedClassLoader(parent, true, "role");
+
+        assertThat(childFirst.loadClass("only.in.Parent")).isSameAs(AbstractProvider.class);
+    }
+
+    @Test
+    public void shouldLoadJdkClassWithChildDelegationAndNoParent() throws Exception {
+        IsolatedClassLoader childFirst = new IsolatedClassLoader(null, true, "role");
+
+        assertThat(childFirst.loadClass(String.class.getName())).isSameAs(String.class);
     }
 }

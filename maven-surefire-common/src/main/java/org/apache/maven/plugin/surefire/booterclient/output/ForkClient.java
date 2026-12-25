@@ -27,6 +27,8 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicLong;
 
 import org.apache.maven.plugin.surefire.booterclient.lazytestprovider.NotifiableTestStream;
@@ -60,6 +62,11 @@ public final class ForkClient implements EventHandler<Event> {
     private static final long START_TIME_ZERO = 0L;
     private static final long START_TIME_NEGATIVE_TIMEOUT = -1L;
 
+    /**
+     * How long a timed-out fork may keep running before it gets the KILL command again.
+     */
+    private static final long KILL_RESEND_MILLIS = 5000L;
+
     private final DefaultReporterFactory defaultReporterFactory;
 
     private final Map<String, String> testVmSystemProperties = new ConcurrentHashMap<>();
@@ -73,6 +80,16 @@ public final class ForkClient implements EventHandler<Event> {
      * {@link MasterProcessChannelEncoder#testSetStarting(TestSetReportEntry, boolean)}.
      */
     private final AtomicLong testSetStartedAt = new AtomicLong(START_TIME_ZERO);
+
+    /**
+     * When the forked process was launched, see {@link #forkStarted}.
+     */
+    private volatile long forkStartedAt = START_TIME_ZERO;
+
+    /**
+     * When the KILL command was last sent to a timed-out fork, zero until the first one went out.
+     */
+    private volatile long killSentAt;
 
     private final ForkedProcessEventNotifier notifier = new ForkedProcessEventNotifier();
 
@@ -125,10 +142,10 @@ public final class ForkClient implements EventHandler<Event> {
     }
 
     /**
-     * Registers a one-shot callback invoked synchronously when the forked
-     * process timeout has been reached, immediately before the KILL command is
-     * sent. The forked JVM is still alive when the callback runs, so it may
-     * collect live diagnostics (for example a {@code jstack} dump).
+     * Sets a callback that runs once, just before a timed-out fork is killed.
+     * The fork is still alive then, so the callback can grab a {@code jstack} dump.
+     * It runs on the executor given to {@link #tryToTimeout}, so callbacks of
+     * different forks can run at the same time.
      *
      * @param listener the callback to run, or {@code null} to clear; callback
      *                 must not throw checked exceptions
@@ -299,29 +316,75 @@ public final class ForkClient implements EventHandler<Event> {
     }
 
     /**
+     * Called once the forked process has been launched. From then on {@link #tryToTimeout} also covers a fork
+     * that hangs before it reports its first test set, for instance in the provider's test discovery.
+     * When the first test set starts, the timeout counts from that moment on, as before.
+     *
+     * @param currentTimeMillis the time the forked process was launched, in milliseconds
+     */
+    public void forkStarted(long currentTimeMillis) {
+        forkStartedAt = currentTimeMillis;
+    }
+
+    /**
      * Called in concurrent Thread.
      * Will shutdown if timeout was reached.
+     * <p>
+     * The listener and the kill run on {@code executor}, so a slow listener
+     * doesn't hold up other forks.
      *
      * @param currentTimeMillis    current time in milliseconds
      * @param forkedProcessTimeoutInSeconds timeout in seconds given by MOJO
+     * @param executor where the listener and the kill run
      */
-    public void tryToTimeout(long currentTimeMillis, int forkedProcessTimeoutInSeconds) {
+    public void tryToTimeout(long currentTimeMillis, int forkedProcessTimeoutInSeconds, Executor executor) {
         if (forkedProcessTimeoutInSeconds > 0) {
             final long forkedProcessTimeoutInMillis = 1000L * forkedProcessTimeoutInSeconds;
             final long startedAt = testSetStartedAt.get();
-            if (startedAt > START_TIME_ZERO && currentTimeMillis - startedAt >= forkedProcessTimeoutInMillis) {
+            if (startedAt == START_TIME_NEGATIVE_TIMEOUT) {
+                resendKill(currentTimeMillis);
+                return;
+            }
+            // before the first test set the clock runs from the launch of the fork
+            final long clockStartedAt = startedAt == START_TIME_ZERO ? forkStartedAt : startedAt;
+            if (clockStartedAt > START_TIME_ZERO
+                    && currentTimeMillis - clockStartedAt >= forkedProcessTimeoutInMillis) {
+                // fails if the first test set has started in the meantime, which restarts the clock
                 if (testSetStartedAt.compareAndSet(startedAt, START_TIME_NEGATIVE_TIMEOUT)) {
-                    Runnable listener = timeoutDetectedListener;
-                    if (listener != null) {
-                        try {
-                            listener.run();
-                        } catch (RuntimeException ignored) {
-                            // listener failures must never prevent the kill
-                        }
+                    try {
+                        executor.execute(() -> timeout(currentTimeMillis));
+                    } catch (RejectedExecutionException e) {
+                        // executor is shut down, so kill the fork right here
+                        timeout(currentTimeMillis);
                     }
-                    notifiableTestStream.shutdown(KILL);
                 }
             }
+        }
+    }
+
+    private void timeout(long detectedAt) {
+        Runnable listener = timeoutDetectedListener;
+        if (listener != null) {
+            try {
+                listener.run();
+            } catch (RuntimeException ignored) {
+                // listener failures must never prevent the kill
+            }
+        }
+        notifiableTestStream.shutdown(KILL);
+        killSentAt = detectedAt;
+    }
+
+    /**
+     * A fork that is still starting up drops a KILL command which arrives before it listens for commands, so a
+     * timed-out fork that keeps running gets the command again. Not before the first one has been sent, though:
+     * the {@link #timeoutDetectedListener} may still be taking a thread dump of the fork.
+     */
+    private void resendKill(long currentTimeMillis) {
+        long lastKill = killSentAt;
+        if (lastKill != 0L && !saidGoodBye && currentTimeMillis - lastKill >= KILL_RESEND_MILLIS) {
+            killSentAt = currentTimeMillis;
+            notifiableTestStream.shutdown(KILL);
         }
     }
 
@@ -393,10 +456,6 @@ public final class ForkClient implements EventHandler<Event> {
 
     private ConsoleLogger getOrCreateConsoleLogger() {
         return getTestSetReporter();
-    }
-
-    public void close(boolean hadTimeout) {
-        // no op
     }
 
     public boolean isSaidGoodBye() {

@@ -60,24 +60,21 @@ import static java.util.stream.Collectors.toList;
 import static org.apache.maven.surefire.api.report.RunMode.RERUN_TEST_AFTER_FAILURE;
 import static org.apache.maven.surefire.api.util.internal.ObjectUtils.systemProps;
 import static org.apache.maven.surefire.shared.lang3.StringUtils.isNotBlank;
-import static org.junit.platform.engine.TestExecutionResult.Status.FAILED;
+import static org.junit.platform.engine.TestExecutionResult.Status.SUCCESSFUL;
 
 /**
  * @since 2.22.0
  */
 final class RunListenerAdapter implements TestExecutionListener, TestOutputReceiver<OutputReportEntry>, RunModeSetter {
     /**
-     * Report name for class-level failures that happen before any test method runs
-     * (e.g. {@code @BeforeAll} / {@code @BeforeClass}). Eligible for flaky-BeforeAll
-     * special-casing when a later rerun succeeds.
+     * Name of a class failure when none of its tests passed, like a failing {@code @BeforeAll} /
+     * {@code @BeforeClass}. The class is rerun and becomes a flake if it passes then.
      */
     private static final String INITIALIZATION_ERROR = "initializationError";
 
     /**
-     * Report name for class-level failures that happen after at least one test method
-     * already succeeded (e.g. {@code @AfterAll} / {@code @AfterClass}). Must not be
-     * treated as a flaky BeforeAll — these are real errors and must not trigger
-     * needless re-execution of already-passing tests (#3412).
+     * Name of a class failure after some of its tests passed, like a failing {@code @AfterAll} /
+     * {@code @AfterClass}. It stays a real error and is not rerun (#3412).
      */
     private static final String EXECUTION_ERROR = "executionError";
 
@@ -85,20 +82,18 @@ final class RunListenerAdapter implements TestExecutionListener, TestOutputRecei
     private final ConcurrentMap<TestIdentifier, Long> testStartTime = new ConcurrentHashMap<>();
     private final ConcurrentMap<TestIdentifier, TestExecutionResult> failures = new ConcurrentHashMap<>();
     private final ConcurrentMap<String, TestIdentifier> runningTestIdentifiersByUniqueId = new ConcurrentHashMap<>();
-    /** Test sources observed below each report root in the current execution plan. */
-    private final ConcurrentMap<String, Set<String>> classSourcesByRoot = new ConcurrentHashMap<>();
-    /** The latest completion report for each source, used when the top-level container is flushed. */
-    private final ConcurrentMap<String, ConcurrentMap<String, SimpleReportEntry>> classReportsByRoot =
-            new ConcurrentHashMap<>();
-    /** A source gets one test-set-start event per report root. */
-    private final Set<String> startedClassSources = ConcurrentHashMap.newKeySet();
     // Some custom runners execute tests removed by post-discovery filtering. Do not
     // report those executions or associate their output with a targeted rerun.
     private final ThreadLocal<Boolean> suppressOutput = new ThreadLocal<>();
-    /** Class names that had at least one successful test method in the current adapter cycle. */
-    private final Set<String> classesWithSuccessfulTests = ConcurrentHashMap.newKeySet();
     /** Unique IDs of class containers that had at least one descendant test start in the current adapter cycle. */
     private final Set<String> classContainersWithStartedTests = ConcurrentHashMap.newKeySet();
+    /** Unique IDs of class containers that had at least one descendant test pass in the current adapter cycle. */
+    private final Set<String> classContainersWithPassedTests = ConcurrentHashMap.newKeySet();
+    /**
+     * Unique IDs of containers below a class that were reported on their own in the current adapter cycle, like an
+     * aborted or failed {@code @ParameterizedTest} or dynamic container.
+     */
+    private final Set<String> reportedContainers = ConcurrentHashMap.newKeySet();
 
     private volatile Set<UniqueId> rerunTestIds = emptySet();
 
@@ -120,14 +115,10 @@ final class RunListenerAdapter implements TestExecutionListener, TestOutputRecei
     @Override
     public void testPlanExecutionStarted(TestPlan testPlan) {
         this.testPlan = testPlan;
-        classSourcesByRoot.clear();
-        classReportsByRoot.clear();
-        startedClassSources.clear();
     }
 
     @Override
     public void testPlanExecutionFinished(TestPlan testPlan) {
-        flushAllClassRoots();
         this.testPlan = null;
         testStartTime.clear();
         suppressOutput.remove();
@@ -145,11 +136,13 @@ final class RunListenerAdapter implements TestExecutionListener, TestOutputRecei
 
         if (isClassContainer(testIdentifier)) {
             testStartTime.put(testIdentifier, System.currentTimeMillis());
-            startClassTestSet(testIdentifier);
+            if (opensTestSet(testIdentifier)) {
+                runListener.testSetStarting(createReportEntry(testIdentifier));
+            }
         } else if (testIdentifier.isTest()) {
             testStartTime.put(testIdentifier, System.currentTimeMillis());
             runListener.testStarting(createReportEntry(testIdentifier));
-            recordStartedTest(testIdentifier);
+            recordInClassAncestors(testIdentifier, classContainersWithStartedTests);
         }
     }
 
@@ -162,9 +155,11 @@ final class RunListenerAdapter implements TestExecutionListener, TestOutputRecei
 
         boolean isClass = isClassContainer(testIdentifier);
 
+        boolean isTestSet = isClass && opensTestSet(testIdentifier);
+
         boolean isTest = testIdentifier.isTest();
 
-        boolean failed = testExecutionResult.getStatus() == FAILED;
+        boolean successful = testExecutionResult.getStatus() == SUCCESSFUL;
 
         boolean isAssertionError = testExecutionResult
                 .getThrowable()
@@ -174,18 +169,22 @@ final class RunListenerAdapter implements TestExecutionListener, TestOutputRecei
         boolean isRootContainer =
                 testIdentifier.isContainer() && !testIdentifier.getParentId().isPresent();
 
-        if (failed || isClass || isTest) {
+        if (!successful || isClass || isTest) {
             Integer elapsed = computeElapsedTime(testIdentifier);
             switch (testExecutionResult.getStatus()) {
                 case ABORTED:
                     if (isTest) {
-                        runListener.testAssumptionFailure(
-                                createReportEntry(testIdentifier, testExecutionResult, elapsed));
+                        SimpleReportEntry aborted = createReportEntry(testIdentifier, testExecutionResult, elapsed);
+                        runListener.testAssumptionFailure(aborted);
+                        forgetTestRunId(testIdentifier, aborted);
                     } else if (isClass) {
-                        reportAbortedClass(testIdentifier, testExecutionResult, elapsed);
-                    } else {
-                        runListener.testSetCompleted(
-                                createReportEntry(testIdentifier, testExecutionResult, systemProps(), null, elapsed));
+                        reportAbortedClass(testIdentifier, testExecutionResult, elapsed, isTestSet);
+                    } else if (isMethodContainerWithoutTests(testIdentifier) && isRerunAsAWhole(testIdentifier)) {
+                        // Like a @ParameterizedTest whose arguments source hit an assumption: count it as skipped
+                        SimpleReportEntry aborted = createReportEntry(testIdentifier, testExecutionResult, elapsed);
+                        runListener.testAssumptionFailure(aborted);
+                        reportedContainers.add(testIdentifier.getUniqueId());
+                        recordInClassAncestors(testIdentifier, classContainersWithStartedTests);
                     }
                     break;
                 case FAILED:
@@ -198,18 +197,20 @@ final class RunListenerAdapter implements TestExecutionListener, TestOutputRecei
                     } else {
                         runListener.testError(reportEntry);
                     }
-                    if (isClass || isRootContainer) {
-                        SimpleReportEntry completion =
-                                createReportEntry(testIdentifier, null, systemProps(), null, elapsed);
-                        if (isClass) {
-                            completeClassContainer(testIdentifier, completion);
-                        } else {
-                            runListener.testSetCompleted(completion);
-                        }
+                    if (isTestSet || isRootContainer) {
+                        runListener.testSetCompleted(
+                                createReportEntry(testIdentifier, null, systemProps(), null, elapsed));
                     }
-                    // Do not record AfterAll/AfterClass container failures for rerun: the test
-                    // methods already passed, and re-executing them cannot fix a deterministic
-                    // teardown failure (#3412).
+                    if (!isClass) {
+                        // like a @ParameterizedTest without arguments: its class must not count it again if aborted
+                        recordInClassAncestors(testIdentifier, classContainersWithStartedTests);
+                    }
+                    if (!isClass && !isTest) {
+                        // nor must its factory, if the failed one is a dynamic container
+                        reportedContainers.add(testIdentifier.getUniqueId());
+                    }
+                    // A class that failed after some of its tests passed (AfterAll/AfterClass) is not rerun: running
+                    // them again can't fix the teardown, and failed tests are rerun on their own (#3412).
                     if (!(isClass && EXECUTION_ERROR.equals(reportEntry.getName()))) {
                         failures.put(testIdentifier, testExecutionResult);
                     }
@@ -219,30 +220,32 @@ final class RunListenerAdapter implements TestExecutionListener, TestOutputRecei
                     if (isTest) {
                         SimpleReportEntry succeeded = createReportEntry(testIdentifier, null, elapsed);
                         runListener.testSucceeded(succeeded);
-                        if (succeeded.getSourceName() != null) {
-                            classesWithSuccessfulTests.add(succeeded.getSourceName());
-                        }
-                    } else {
-                        SimpleReportEntry completion =
-                                createReportEntry(testIdentifier, null, systemProps(), null, elapsed);
-                        if (isClass) {
-                            completeClassContainer(testIdentifier, completion);
-                        } else {
-                            runListener.testSetCompleted(completion);
-                        }
+                        forgetTestRunId(testIdentifier, succeeded);
+                        recordInClassAncestors(testIdentifier, classContainersWithPassedTests);
+                    } else if (isTestSet) {
+                        runListener.testSetCompleted(
+                                createReportEntry(testIdentifier, null, systemProps(), null, elapsed));
                     }
             }
         }
 
+        if (isClass) {
+            classContainersWithStartedTests.remove(testIdentifier.getUniqueId());
+            classContainersWithPassedTests.remove(testIdentifier.getUniqueId());
+        }
         runningTestIdentifiersByUniqueId.remove(testIdentifier.getUniqueId());
     }
 
     private void reportAbortedClass(
-            TestIdentifier testIdentifier, TestExecutionResult testExecutionResult, Integer elapsed) {
+            TestIdentifier testIdentifier,
+            TestExecutionResult testExecutionResult,
+            Integer elapsed,
+            boolean isTestSet) {
         if (classContainersWithStartedTests.contains(testIdentifier.getUniqueId())) {
-            completeClassContainer(
-                    testIdentifier,
-                    createReportEntry(testIdentifier, testExecutionResult, systemProps(), null, elapsed));
+            if (isTestSet) {
+                runListener.testSetCompleted(
+                        createReportEntry(testIdentifier, testExecutionResult, systemProps(), null, elapsed));
+            }
             return;
         }
 
@@ -259,14 +262,43 @@ final class RunListenerAdapter implements TestExecutionListener, TestOutputRecei
             runListener.testAssumptionFailure(createReportEntry(testIdentifier, testExecutionResult, elapsed));
         } else {
             for (TestIdentifier test : targetedTests) {
-                runListener.testAssumptionFailure(createReportEntry(test, testExecutionResult, null));
+                SimpleReportEntry aborted = createReportEntry(test, testExecutionResult, null);
+                runListener.testAssumptionFailure(aborted);
+                forgetTestRunId(test, aborted);
             }
         }
 
-        completeClassContainer(testIdentifier, createReportEntry(testIdentifier, null, systemProps(), null, elapsed));
+        if (isTestSet) {
+            runListener.testSetCompleted(createReportEntry(testIdentifier, null, systemProps(), null, elapsed));
+        }
     }
 
-    private void recordStartedTest(TestIdentifier testIdentifier) {
+    /**
+     * A method container, like a {@code @ParameterizedTest} or a {@code @TestFactory}, none of whose invocations got
+     * registered. Invocations that did run were reported on their own, so the container must not be counted again.
+     * Neither must it when a dynamic container inside it was already reported, as aborted or failed.
+     */
+    private boolean isMethodContainerWithoutTests(TestIdentifier testIdentifier) {
+        TestPlan currentTestPlan = testPlan;
+        return testIdentifier.getSource().filter(MethodSource.class::isInstance).isPresent()
+                && (currentTestPlan == null
+                        || currentTestPlan.getDescendants(testIdentifier).stream()
+                                .noneMatch(d -> d.isTest() || reportedContainers.contains(d.getUniqueId())));
+    }
+
+    /**
+     * Outside a rerun, or when the container is rerun as a whole: it failed itself, or its class did. A container
+     * rerun only for one of its invocations wasn't counted in the first run, so it isn't counted on the rerun either.
+     */
+    private boolean isRerunAsAWhole(TestIdentifier testIdentifier) {
+        if (runMode != RERUN_TEST_AFTER_FAILURE || rerunTestIds.isEmpty()) {
+            return true;
+        }
+        UniqueId containerId = UniqueId.parse(testIdentifier.getUniqueId());
+        return rerunTestIds.stream().anyMatch(containerId::hasPrefix);
+    }
+
+    private void recordInClassAncestors(TestIdentifier testIdentifier, Set<String> classContainers) {
         TestPlan currentTestPlan = testPlan;
         if (currentTestPlan == null) {
             return;
@@ -276,10 +308,42 @@ final class RunListenerAdapter implements TestExecutionListener, TestOutputRecei
         while (parent.isPresent()) {
             TestIdentifier ancestor = parent.get();
             if (isClassContainer(ancestor)) {
-                classContainersWithStartedTests.add(ancestor.getUniqueId());
+                classContainers.add(ancestor.getUniqueId());
             }
             parent = currentTestPlan.getParent(ancestor);
         }
+    }
+
+    /**
+     * A test that passed or was skipped will not run again, so we can forget its id. Keeping all of them made big
+     * suites run out of memory (#3511). Failed tests keep their id for the rerun. Method containers, like a
+     * {@code @ParameterizedTest}, keep theirs: there's one per method, and a rerun of their class must report
+     * them under the same id.
+     */
+    private void forgetTestRunId(TestIdentifier testIdentifier, SimpleReportEntry report) {
+        if (testIdentifier.isTest()) {
+            classMethodIndexer.forgetClassMethod(report.getSourceName(), testIdentifier.getUniqueId());
+        }
+    }
+
+    /**
+     * The key of something that gets its run id from its reported name. A unique id in the default format can't
+     * start with {@code name:}, so a name, like the display name of a dynamic container, can't take the run id of a
+     * unique id.
+     */
+    private static String reportedNameKey(String methodName) {
+        return methodName == null ? null : "name:" + methodName;
+    }
+
+    /**
+     * Tests and method containers, like a {@code @ParameterizedTest}, get their run id from their unique id.
+     */
+    private static boolean isIndexedByUniqueId(TestIdentifier testIdentifier) {
+        return testIdentifier.isTest()
+                || testIdentifier
+                        .getSource()
+                        .filter(MethodSource.class::isInstance)
+                        .isPresent();
     }
 
     private static boolean isClassContainer(TestIdentifier testIdentifier) {
@@ -290,92 +354,15 @@ final class RunListenerAdapter implements TestExecutionListener, TestOutputRecei
                         .isPresent();
     }
 
-    private void startClassTestSet(TestIdentifier testIdentifier) {
-        String sourceName = getClassSourceName(testIdentifier);
-        if (sourceName == null) {
-            return;
-        }
-        String rootId = getClassRootId(testIdentifier);
-        classSourcesByRoot.computeIfAbsent(rootId, ignored -> ConcurrentHashMap.newKeySet()).add(sourceName);
-        classReportsByRoot
-                .computeIfAbsent(rootId, ignored -> new ConcurrentHashMap<>())
-                .putIfAbsent(sourceName, createReportEntry(testIdentifier));
-        if (startedClassSources.add(classSourceKey(rootId, sourceName))) {
-            runListener.testSetStarting(createReportEntry(testIdentifier));
-        }
-    }
-
-    private void completeClassContainer(TestIdentifier testIdentifier, SimpleReportEntry completion) {
-        String sourceName = getClassSourceName(testIdentifier);
-        if (sourceName == null) {
-            runListener.testSetCompleted(completion);
-            return;
-        }
-        String rootId = getClassRootId(testIdentifier);
-        classSourcesByRoot.computeIfAbsent(rootId, ignored -> ConcurrentHashMap.newKeySet()).add(sourceName);
-        classReportsByRoot
-                .computeIfAbsent(rootId, ignored -> new ConcurrentHashMap<>())
-                .put(sourceName, completion);
-        if (rootId.equals(testIdentifier.getUniqueId())) {
-            flushClassRoot(rootId);
-        }
-    }
-
-    private void flushAllClassRoots() {
-        for (String rootId : new LinkedHashSet<>(classSourcesByRoot.keySet())) {
-            flushClassRoot(rootId);
-        }
-    }
-
-    private void flushClassRoot(String rootId) {
-        Set<String> sourceNames = classSourcesByRoot.remove(rootId);
-        Map<String, SimpleReportEntry> reports = classReportsByRoot.remove(rootId);
-        if (sourceNames == null || reports == null) {
-            return;
-        }
-        for (String sourceName : sourceNames) {
-            SimpleReportEntry report = reports.get(sourceName);
-            if (report != null) {
-                runListener.testSetCompleted(report);
-            }
-            startedClassSources.remove(classSourceKey(rootId, sourceName));
-        }
-    }
-
-    private String getClassRootId(TestIdentifier testIdentifier) {
-        if (!hasClassTemplateInvocation(testIdentifier.getUniqueId())) {
-            return testIdentifier.getUniqueId();
-        }
-        TestIdentifier root = testIdentifier;
-        Optional<TestIdentifier> parent = resolveParent(root);
-        while (parent.isPresent()) {
-            if (isClassContainer(parent.get())) {
-                root = parent.get();
-            }
-            parent = resolveParent(parent.get());
-        }
-        return root.getUniqueId();
-    }
-
-    private static String classSourceKey(String rootId, String sourceName) {
-        return rootId + '\n' + sourceName;
-    }
-
-    private static boolean hasClassTemplateInvocation(String uniqueId) {
-        try {
-            return UniqueId.parse(uniqueId).getSegments().stream()
-                    .anyMatch(segment -> "class-template-invocation".equals(segment.getType()));
-        } catch (RuntimeException ignored) {
-            return false;
-        }
-    }
-
-    private static String getClassSourceName(TestIdentifier testIdentifier) {
-        return testIdentifier.getSource()
-                .filter(ClassSource.class::isInstance)
-                .map(ClassSource.class::cast)
-                .map(ClassSource::getClassName)
-                .orElse(null);
+    /**
+     * A class gets its own test set only when its tests are reported under its name. Classes inside another
+     * one, like JUnit 5 {@code @Nested} classes or the nested suites of a JUnit 3 {@code suite()}, report into
+     * the outer class and share its test set. Giving each of them a set of its own made Surefire rewrite the
+     * outer class report again and again (#3511).
+     */
+    private boolean opensTestSet(TestIdentifier classContainer) {
+        TestIdentifier reportedUnder = findTopParent(classContainer);
+        return reportedUnder.getUniqueId().equals(classContainer.getUniqueId()) || !hasClassSource(reportedUnder);
     }
 
     private Integer computeElapsedTime(TestIdentifier testIdentifier) {
@@ -440,20 +427,39 @@ final class RunListenerAdapter implements TestExecutionListener, TestOutputRecei
             return;
         }
         suppressOutput.remove();
+        // its classes must not count it again if their @AfterAll hits an assumption
+        recordInClassAncestors(testIdentifier, classContainersWithStartedTests);
 
         boolean isClass = isClassContainer(testIdentifier);
 
         testStartTime.remove(testIdentifier);
 
-        if (isClass) {
-            SimpleReportEntry report = createReportEntry(testIdentifier);
-            startClassTestSet(testIdentifier);
-            for (TestIdentifier child : testPlan.getChildren(testIdentifier)) {
-                runListener.testSkipped(createReportEntry(child, null, emptyMap(), reason, null));
+        boolean isTestSet = isClass && opensTestSet(testIdentifier);
+        SimpleReportEntry report = isTestSet ? createReportEntry(testIdentifier) : null;
+        if (isTestSet) {
+            runListener.testSetStarting(report);
+        }
+        reportSkipped(testIdentifier, reason);
+        if (isTestSet) {
+            runListener.testSetCompleted(report);
+        }
+    }
+
+    /**
+     * Nothing inside a skipped class gets an event of its own, so a class reports its tests one by one, nested
+     * classes too. Anything else counts as one test: a test, a {@code @ParameterizedTest}, and a class whose tests
+     * are not known yet, like a {@code @ParameterizedClass}.
+     */
+    private void reportSkipped(TestIdentifier skipped, String reason) {
+        Set<TestIdentifier> children = isClassContainer(skipped) ? testPlan.getChildren(skipped) : emptySet();
+        if (!children.isEmpty()) {
+            for (TestIdentifier child : children) {
+                reportSkipped(child, reason);
             }
-            completeClassContainer(testIdentifier, report);
         } else {
-            runListener.testSkipped(createReportEntry(testIdentifier, null, emptyMap(), reason, null));
+            SimpleReportEntry entry = createReportEntry(skipped, null, emptyMap(), reason, null);
+            runListener.testSkipped(entry);
+            forgetTestRunId(skipped, entry);
         }
     }
 
@@ -478,14 +484,16 @@ final class RunListenerAdapter implements TestExecutionListener, TestOutputRecei
 
         // classText = classMethodName[0]; // testIdentifier.getLegacyReportingName();
 
-        boolean failed = testExecutionResult == null || testExecutionResult.getStatus() == FAILED;
-        String methodName = failed || testIdentifier.isTest() ? classMethodName.getMethodSignature() : null;
-        String methodText = failed || testIdentifier.isTest() ? classMethodName.getMethodDisplayName() : null;
+        boolean notSuccessful = testExecutionResult == null || testExecutionResult.getStatus() != SUCCESSFUL;
+        String methodName = notSuccessful || testIdentifier.isTest() ? classMethodName.getMethodSignature() : null;
+        String methodText = notSuccessful || testIdentifier.isTest() ? classMethodName.getMethodDisplayName() : null;
 
         // Some engines, notably JUnit Vintage with JUnitParams, attach ClassSource to
         // individual tests. They are tests nevertheless and need a test name rather
-        // than being reported as an unnamed class-level event.
-        if (testIdentifier.isTest()
+        // than being reported as an unnamed class-level event. So does a class counted
+        // as one skipped test, like a @ParameterizedClass inside a skipped class.
+        boolean countedAsSkippedTest = testExecutionResult == null && reason != null;
+        if ((testIdentifier.isTest() || countedAsSkippedTest)
                 && methodName == null
                 && testIdentifier
                         .getSource()
@@ -499,10 +507,9 @@ final class RunListenerAdapter implements TestExecutionListener, TestOutputRecei
                 && testExecutionResult.getStatus() != org.junit.platform.engine.TestExecutionResult.Status.SUCCESSFUL
                 && testIdentifier.isContainer()
                 && methodName == null) {
-            // BeforeAny tests ran → setup failure; after tests succeeded → teardown failure.
-            // Distinguishing them keeps AfterAll/AfterClass errors from being misclassified as
-            // flaky BeforeAll failures (#3412 / regression since 3.5.5).
-            if (className != null && classesWithSuccessfulTests.contains(className)) {
+            // Once one of its own tests passed it's a teardown failure, before that a setup failure.
+            // Only this container's tests count: a passing outer test says nothing about a nested class.
+            if (classContainersWithPassedTests.contains(testIdentifier.getUniqueId())) {
                 methodName = EXECUTION_ERROR;
                 methodText = EXECUTION_ERROR;
             } else {
@@ -516,7 +523,12 @@ final class RunListenerAdapter implements TestExecutionListener, TestOutputRecei
         }
         StackTraceWriter stw =
                 testExecutionResult == null ? null : toStackTraceWriter(className, methodName, testExecutionResult);
-        String testId = testIdentifier.isTest() ? testIdentifier.getUniqueId() : methodName;
+        // A method container, like a @ParameterizedTest, goes by its unique id too: a nested class can have a
+        // method with the same signature, and both report under the outer class. So does a class counted as one
+        // skipped test: each invocation of an outer @ParameterizedClass has its own.
+        boolean byUniqueId =
+                isIndexedByUniqueId(testIdentifier) || countedAsSkippedTest && isClassContainer(testIdentifier);
+        String testId = byUniqueId ? testIdentifier.getUniqueId() : reportedNameKey(methodName);
         return new SimpleReportEntry(
                 runMode,
                 classMethodIndexer.indexClassMethod(className, testId),
@@ -763,7 +775,17 @@ final class RunListenerAdapter implements TestExecutionListener, TestOutputRecei
             String source = testPlan.getParent(testIdentifier)
                     .map(TestIdentifier::getDisplayName)
                     .orElse(display);
-            return new ResultDisplay(classLevelName.orElse(source), source, display, display, classDisplayName, null);
+            // No class of its own, like a dynamic test with a classpath: source. Inside a nested class it gets
+            // that class, so a pass shows the nested @BeforeAll passed. Top-level reports stay as they were.
+            TestIdentifier owner = findFirstParentContainerAndSourceClass(testIdentifier);
+            String qualifiedClassName = parent == null || owner.getUniqueId().equals(parent.getUniqueId())
+                    ? null
+                    : owner.getSource()
+                            .filter(ClassSource.class::isInstance)
+                            .map(s -> ((ClassSource) s).getClassName())
+                            .orElse(null);
+            return new ResultDisplay(
+                    classLevelName.orElse(source), source, display, display, classDisplayName, qualifiedClassName);
         }
     }
 
@@ -863,8 +885,9 @@ final class RunListenerAdapter implements TestExecutionListener, TestOutputRecei
     void reset() {
         getFailures().clear();
         testPlan = null;
-        classesWithSuccessfulTests.clear();
         classContainersWithStartedTests.clear();
+        classContainersWithPassedTests.clear();
+        reportedContainers.clear();
     }
 
     @Override

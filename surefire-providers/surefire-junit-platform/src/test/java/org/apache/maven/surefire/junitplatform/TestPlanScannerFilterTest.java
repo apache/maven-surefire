@@ -25,6 +25,9 @@ import org.junit.Test;
 import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.TestFactory;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.platform.engine.Filter;
 import org.junit.platform.launcher.core.LauncherFactory;
 
@@ -72,6 +75,15 @@ public class TestPlanScannerFilterTest {
     @org.junit.jupiter.api.Test
     public void classWithNestedTestFactoryIsAccepted() {
         assertTrue(newFilter().accept(ClassWithNestedTestFactory.class));
+    }
+
+    /**
+     * The tests of a nested {@code @ParameterizedClass} only show up when the outer class runs, so its
+     * discovery has nothing named after the nested class. It must still be accepted (#3548).
+     */
+    @org.junit.jupiter.api.Test
+    public void nestedParameterizedClassIsAccepted() {
+        assertTrue(newFilter().accept(ParameterizedOuter.Inner.class));
     }
 
     private static TestPlanScannerFilter newFilter() {
@@ -143,6 +155,29 @@ public class TestPlanScannerFilterTest {
             List<DynamicTest> tests() {
                 return emptyList();
             }
+        }
+    }
+
+    @ParameterizedClass
+    @ValueSource(ints = {1, 2})
+    static class ParameterizedOuter {
+
+        @Parameter
+        int i;
+
+        @Nested
+        @ParameterizedClass
+        @ValueSource(ints = {1, 2})
+        class Inner {
+
+            final int j;
+
+            Inner(int j) {
+                this.j = j;
+            }
+
+            @org.junit.jupiter.api.Test
+            void test() {}
         }
     }
 }

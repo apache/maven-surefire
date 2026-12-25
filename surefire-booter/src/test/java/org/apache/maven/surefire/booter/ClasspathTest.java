@@ -95,7 +95,7 @@ public class ClasspathTest {
         try {
             Classpath classpath = createClasspathWithTwoElements();
             classpath.getClassPath().remove(0);
-        } catch (java.lang.UnsupportedOperationException ignore) {
+        } catch (UnsupportedOperationException ignore) {
 
         }
     }
