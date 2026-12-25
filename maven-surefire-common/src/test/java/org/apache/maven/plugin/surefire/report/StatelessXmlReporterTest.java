@@ -320,11 +320,9 @@ public class StatelessXmlReporterTest {
         assertEquals("err " + inText, testCase.getChild("system-err").getValue());
     }
 
-    /**
-     * Long output is read in parts, and a part can end anywhere, even inside a character or inside "]]>".
-     */
     @Test
     public void testLongOutputIsKept() throws Exception {
+        // long output is read in parts, and a part can end anywhere, even inside a character or inside "]]>"
         StringBuilder output = new StringBuilder();
         for (int i = 0; i < 20_000; i++) {
             output.append("]]>\uD83D\uDE00").append(i % 7 == 0 ? "]" : "");
