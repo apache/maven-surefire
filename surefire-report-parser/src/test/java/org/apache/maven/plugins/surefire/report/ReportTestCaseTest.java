@@ -73,6 +73,13 @@ class ReportTestCaseTest {
     }
 
     @Test
+    void skippedWithoutMessageIsStillSkipped() {
+        tCase.setSkipped(null);
+
+        assertTrue(tCase.hasSkipped());
+    }
+
+    @Test
     void testSetFullName() {
         tCase.setFullName("Test Case Full Name");
 
