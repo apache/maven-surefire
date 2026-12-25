@@ -226,6 +226,13 @@ public class VerifyMojo extends AbstractMojo implements SurefireReportParameters
             return false;
         }
 
+        checkWrittenSummary(summaryFile);
+        if (summaryFiles != null) {
+            for (File additionalSummary : summaryFiles) {
+                checkWrittenSummary(additionalSummary);
+            }
+        }
+
         if (!getTestClassesDirectory().exists()) {
             if (getFailIfNoTests()) {
                 throw new MojoFailureException("No tests to run!");
@@ -242,6 +249,15 @@ public class VerifyMojo extends AbstractMojo implements SurefireReportParameters
         }
 
         return true;
+    }
+
+    private void checkWrittenSummary(File summaryFile) throws MojoFailureException {
+        if (summaryFile != null
+                && !isSummaryFile(summaryFile)
+                && getPluginContext() != null
+                && getPluginContext().containsKey(IntegrationTestMojo.summaryWrittenContextKey(summaryFile))) {
+            throw new MojoFailureException("Failsafe summary file written in this build is missing: " + summaryFile);
+        }
     }
 
     protected String getPluginName() {

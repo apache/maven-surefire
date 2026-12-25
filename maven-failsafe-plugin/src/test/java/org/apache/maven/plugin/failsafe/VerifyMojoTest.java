@@ -23,11 +23,15 @@ import java.io.UnsupportedEncodingException;
 import java.lang.reflect.Field;
 import java.net.URL;
 import java.net.URLDecoder;
+import java.nio.file.Files;
+import java.util.HashMap;
+import java.util.Map;
 
 import org.apache.maven.execution.MavenExecutionRequest;
 import org.apache.maven.execution.MavenSession;
 import org.apache.maven.plugin.MojoExecutionException;
 import org.apache.maven.plugin.MojoFailureException;
+import org.apache.maven.surefire.api.suite.RunResult;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -122,6 +126,71 @@ class VerifyMojoTest {
                 new File(tempFolder, "missing-summary.xml"));
 
         assertThatCode(mojo::execute).doesNotThrowAnyException();
+    }
+
+    @Test
+    void executeWithDeletedSummaryWrittenInThisBuild() throws Exception {
+        setupExecuteMocks();
+        File summary = writeSummaryInThisBuild(new RunResult(1, 0, 1, 0));
+        Files.delete(summary.toPath());
+        mojo.setSummaryFile(summary);
+
+        assertThatCode(mojo::execute)
+                .isExactlyInstanceOf(MojoFailureException.class)
+                .hasMessageContaining("Failsafe summary file written in this build is missing")
+                .hasMessageContaining(summary.getPath());
+    }
+
+    @Test
+    void executeWithDeletedAdditionalSummaryAndPassingPrimarySummary() throws Exception {
+        setupExecuteMocks();
+        File summary = writeSummaryInThisBuild(new RunResult(1, 0, 1, 0));
+        Files.delete(summary.toPath());
+        mojo.setSummaryFile(new File(getTestBaseDir(), "failsafe-summary-success.xml"));
+        setSummaryFiles(summary);
+
+        assertThatCode(mojo::execute).isExactlyInstanceOf(MojoFailureException.class);
+    }
+
+    @Test
+    void executeWhenIntegrationTestHadNoTests() throws Exception {
+        setupExecuteMocks();
+        File summary = writeSummaryInThisBuild(RunResult.noTestsRun());
+        mojo.setSummaryFile(summary);
+
+        assertThatCode(mojo::execute).doesNotThrowAnyException();
+    }
+
+    @Test
+    void skipVerificationWithDeletedSummary() throws Exception {
+        setupExecuteMocks();
+        File summary = writeSummaryInThisBuild(new RunResult(1, 0, 1, 0));
+        Files.delete(summary.toPath());
+        mojo.setSummaryFile(summary);
+        mojo.setSkipITs(true);
+
+        assertThatCode(mojo::execute).doesNotThrowAnyException();
+    }
+
+    @Test
+    void executeIgnoresUnconfiguredDeletedSummary() throws Exception {
+        setupExecuteMocks();
+        File summary = writeSummaryInThisBuild(new RunResult(1, 0, 1, 0));
+        Files.delete(summary.toPath());
+        mojo.setSummaryFile(new File(getTestBaseDir(), "failsafe-summary-success.xml"));
+
+        assertThatCode(mojo::execute).doesNotThrowAnyException();
+    }
+
+    private File writeSummaryInThisBuild(RunResult result) throws Exception {
+        Map<String, Object> context = new HashMap<>();
+        IntegrationTestMojo integrationTest = new IntegrationTestMojo();
+        integrationTest.setPluginContext(context);
+        mojo.setPluginContext(context);
+        File summary = new File(tempFolder, "failsafe-summary.xml");
+        integrationTest.setSummaryFile(summary);
+        integrationTest.handleSummary(result, null);
+        return summary;
     }
 
     private void setSummaryFiles(File... summaryFiles) throws ReflectiveOperationException {
