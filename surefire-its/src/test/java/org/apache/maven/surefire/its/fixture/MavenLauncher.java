@@ -364,6 +364,9 @@ public final class MavenLauncher {
 
             FileUtils.deleteDirectory(testDir);
             File file = ResourceExtractor.extractResourceToDestination(cl, resourcePath, tempDir, true);
+            // Without its own .mvn, Maven 4 takes the surefire checkout as the root of the IT build
+            // and resolves surefire modules from their build pom.xml (and the deps they shade).
+            FileUtils.forceMkdir(new File(file, ".mvn"));
             return file.getCanonicalFile();
         } catch (IOException e) {
             throw new RuntimeException(e);

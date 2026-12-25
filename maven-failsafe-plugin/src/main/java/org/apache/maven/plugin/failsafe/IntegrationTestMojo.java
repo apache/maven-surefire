@@ -20,6 +20,8 @@ package org.apache.maven.plugin.failsafe;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.util.Date;
 import java.util.List;
 
 import org.apache.maven.plugin.MojoExecutionException;
@@ -178,6 +180,12 @@ public class IntegrationTestMojo extends AbstractSurefireMojo {
     /**
      * Kill the forked test process after a certain number of seconds. If set to 0, wait forever for the process, never
      * timing out.
+     * <p>
+     * Since 3.7.0 the time counts from the launch of the forked JVM until it starts its first test class, and from then
+     * on from the start of that test class, as before. So a fork that hangs before it runs any test is killed as well.
+     * A fork started with a debugger ({@code debugForkedProcess}, or a JDWP agent in {@code argLine},
+     * {@code JAVA_TOOL_OPTIONS} or {@code JDK_JAVA_OPTIONS}) is
+     * timed from its first test class only, since it may wait for the IDE to attach.
      *
      * @since 2.4
      */
@@ -242,7 +250,7 @@ public class IntegrationTestMojo extends AbstractSurefireMojo {
      * <br>
      * Each include item may also contain a comma-separated sublist of items, which will be treated as multiple
      * {@literal <include>} entries.<br>
-     * Since 2.19 a complex syntax is supported in one parameter (JUnit 4, JUnit 4.7+, TestNG):
+     * Since 2.19 a complex syntax is supported in one parameter:
      * <pre><code>
      * {@literal <include>}%regex[.*[Cat|Dog].*], Basic????, !Unstable*{@literal </include>}
      * {@literal <include>}%regex[.*[Cat|Dog].*], !%regex[pkg.*Slow.*.class], pkg{@literal /}**{@literal /}*Fast*.java{@literal </include>}
@@ -273,7 +281,7 @@ public class IntegrationTestMojo extends AbstractSurefireMojo {
      * <br>
      * Each exclude item may also contain a comma-separated sub-list of items, which will be treated as multiple
      * {@literal <exclude>} entries.<br>
-     * Since 2.19 a complex syntax is supported in one parameter (JUnit 4, JUnit 4.7+, TestNG):
+     * Since 2.19 a complex syntax is supported in one parameter:
      * <pre><code>
      * {@literal <exclude>}%regex[pkg.*Slow.*.class], Unstable*{@literal </exclude>}
      * </code></pre>
@@ -335,6 +343,23 @@ public class IntegrationTestMojo extends AbstractSurefireMojo {
      */
     @Parameter(property = "failsafe.rerunFailingTestsCount", defaultValue = "0")
     private int rerunFailingTestsCount;
+
+    /**
+     * Runs only the tests that failed in the last run, e.g. {@code mvn verify -Dfailsafe.runLastFailed}.
+     * <br>
+     * It reads the XML reports of the last run, so don't run {@code clean} in between. It runs the tests that
+     * failed or had an error, and the test classes that didn't finish because the last run stopped early
+     * (fork crash, timeout, Maven killed). If nothing failed, no tests run. If there are no reports, all tests run.
+     * When a class has to run in full, for instance after a failure in its {@code @BeforeAll}, the other classes with
+     * a failed test run in full too.
+     * <br>
+     * Unlike {@code rerunFailingTestsCount}, which retries failing tests right away in the same run, this works
+     * across runs. The {@code test} parameter, includes and excludes still apply.
+     *
+     * @since 3.6.2
+     */
+    @Parameter(property = "failsafe.runLastFailed", defaultValue = "false")
+    private boolean runLastFailed;
 
     /**
      * (TestNG) List of &lt;suiteXmlFile&gt; elements specifying TestNG suite xml file locations.
@@ -596,19 +621,41 @@ public class IntegrationTestMojo extends AbstractSurefireMojo {
     }
 
     @Override
+    protected boolean isRunLastFailed() {
+        return runLastFailed;
+    }
+
+    public void setRunLastFailed(boolean runLastFailed) {
+        this.runLastFailed = runLastFailed;
+    }
+
+    @Override
     @SuppressWarnings("unchecked")
     protected void handleSummary(RunResult summary, Exception firstForkException)
             throws MojoExecutionException, MojoFailureException {
+        File summaryFile = getSummaryFile();
         try {
+            // Executions sharing a summary file add up their results in it. The flag is kept per file: the first
+            // write to a file in this build replaces what the previous build left there.
+            String inProgressKey = FAILSAFE_IN_PROGRESS_CONTEXT_KEY + ":" + toAbsoluteCanonical(summaryFile);
+            boolean inProgress = getPluginContext().containsKey(inProgressKey);
             if (!summary.isNoTestsRun()) {
-                Object token = getPluginContext().get(FAILSAFE_IN_PROGRESS_CONTEXT_KEY);
-                writeSummary(summary, getSummaryFile(), token != null);
+                writeSummary(summary, summaryFile, inProgress);
+            } else if (!inProgress && isFromAnEarlierBuild(summaryFile)) {
+                // nothing ran: drop the previous build's summary, but don't create an empty one (SUREFIRE-2124)
+                Files.deleteIfExists(summaryFile.toPath());
             }
+            getPluginContext().put(inProgressKey, inProgressKey);
         } catch (Exception e) {
             throw new MojoExecutionException(e.getMessage(), e);
         }
+    }
 
-        getPluginContext().put(FAILSAFE_IN_PROGRESS_CONTEXT_KEY, FAILSAFE_IN_PROGRESS_CONTEXT_KEY);
+    // Another module can share the summary file and has its own plugin context, so check the file date too.
+    private boolean isFromAnEarlierBuild(File summaryFile) {
+        Date buildStart =
+                getSession() == null ? null : getSession().getRequest().getStartTime();
+        return buildStart == null || summaryFile.lastModified() < buildStart.getTime();
     }
 
     private boolean isJarArtifact(File artifactFile) {

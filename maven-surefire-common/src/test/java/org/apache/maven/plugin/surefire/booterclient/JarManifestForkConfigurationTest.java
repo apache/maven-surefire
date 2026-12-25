@@ -46,6 +46,7 @@ import static org.assertj.core.util.Files.newTemporaryFolder;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.when;
 
 /**
  * Unit tests for {@link JarManifestForkConfiguration}.
@@ -73,7 +74,7 @@ public class JarManifestForkConfigurationTest {
             Path parent = mock(Path.class, "/home/me/prj/target/surefire");
             Path classPathElement = mock(Path.class, "/home/me/.m2/repository/grp/art/1.0/art-1.0.jar");
             Path relativePath = mock(Path.class, "../../../.m2/repository/grp/art/1.0/art-1.0.jar");
-            org.mockito.Mockito.when(parent.relativize(classPathElement)).thenReturn(relativePath);
+            when(parent.relativize(classPathElement)).thenReturn(relativePath);
             assertThat(toClasspathElementUri(parent, classPathElement, dumpDirectory, true).uri)
                     .isEqualTo("../../../.m2/repository/grp/art/1.0/art-1.0.jar");
         }
@@ -86,7 +87,7 @@ public class JarManifestForkConfigurationTest {
             Path parent = mock(Path.class, "/home/me/prj/target/surefire");
             Path classPathElement = mock(Path.class, "/the Maven repo/grp/art/1.0/art-1.0.jar");
             Path relativePath = mock(Path.class, "../../../../../the Maven repo/grp/art/1.0/art-1.0.jar");
-            org.mockito.Mockito.when(parent.relativize(classPathElement)).thenReturn(relativePath);
+            when(parent.relativize(classPathElement)).thenReturn(relativePath);
             assertThat(toClasspathElementUri(parent, classPathElement, dumpDirectory, true).uri)
                     .isEqualTo("../../../../../the%20Maven%20repo/grp/art/1.0/art-1.0.jar");
         }
@@ -99,7 +100,7 @@ public class JarManifestForkConfigurationTest {
             Path parent = mock(Path.class, "C:\\Windows\\Temp\\surefire");
             Path classPathElement = mock(Path.class, "C:\\Users\\me\\.m2\\repository\\grp\\art\\1.0\\art-1.0.jar");
             Path relativePath = mock(Path.class, "..\\..\\..\\Users\\me\\.m2\\repository\\grp\\art\\1.0\\art-1.0.jar");
-            org.mockito.Mockito.when(parent.relativize(classPathElement)).thenReturn(relativePath);
+            when(parent.relativize(classPathElement)).thenReturn(relativePath);
             assertThat(toClasspathElementUri(parent, classPathElement, dumpDirectory, true).uri)
                     .isEqualTo("../../../Users/me/.m2/repository/grp/art/1.0/art-1.0.jar");
         }
@@ -113,7 +114,7 @@ public class JarManifestForkConfigurationTest {
             Path classPathElement = mock(Path.class, "C:\\Test User\\me\\.m2\\repository\\grp\\art\\1.0\\art-1.0.jar");
             Path relativePath =
                     mock(Path.class, "..\\..\\..\\Test User\\me\\.m2\\repository\\grp\\art\\1.0\\art-1.0.jar");
-            org.mockito.Mockito.when(parent.relativize(classPathElement)).thenReturn(relativePath);
+            when(parent.relativize(classPathElement)).thenReturn(relativePath);
             assertThat(toClasspathElementUri(parent, classPathElement, dumpDirectory, true).uri)
                     .isEqualTo("../../../Test%20User/me/.m2/repository/grp/art/1.0/art-1.0.jar");
         }
@@ -130,7 +131,7 @@ public class JarManifestForkConfigurationTest {
                     .thenReturn(mock(InPluginProcessDumpSingleton.class));
             Path parent = mock(Path.class, "C:\\Windows\\Temp\\surefire");
             Path classPathElement = mock(Path.class, "X:\\Users\\me\\.m2\\repository\\grp\\art\\1.0\\art-1.0.jar");
-            org.mockito.Mockito.when(classPathElement.toUri()).thenAnswer(new Answer<URI>() {
+            when(classPathElement.toUri()).thenAnswer(new Answer<URI>() {
                 @Override
                 public URI answer(InvocationOnMock invocation) throws URISyntaxException {
                     String path = invocation.getMock().toString();
@@ -156,7 +157,7 @@ public class JarManifestForkConfigurationTest {
                     .thenReturn(mock(InPluginProcessDumpSingleton.class));
             Path parent = mock(Path.class, "C:\\Windows\\Temp\\surefire");
             Path classPathElement = mock(Path.class, "\\\\server\\grp\\art\\1.0\\art-1.0.jar");
-            org.mockito.Mockito.when(classPathElement.toFile()).thenAnswer(new Answer<File>() {
+            when(classPathElement.toFile()).thenAnswer(new Answer<File>() {
                 @Override
                 public File answer(InvocationOnMock invocation) {
                     String path = invocation.getMock().toString();
@@ -210,9 +211,9 @@ public class JarManifestForkConfigurationTest {
 
     @Test
     public void shouldRelativizeOnRealPlatform() {
-        Path parentDir = new File(TMP, "test-parent-1").toPath();
+        Path parentDir = TMP.toPath().resolve("test-parent-1");
 
-        Path testDir = new File(TMP, "@1 test with white spaces").toPath();
+        Path testDir = TMP.toPath().resolve("@1 test with white spaces");
 
         String relativeTestDir = relativize(parentDir, testDir);
 
@@ -221,7 +222,7 @@ public class JarManifestForkConfigurationTest {
 
     @Test
     public void shouldMakeAbsoluteUriOnRealPlatform() throws Exception {
-        Path testDir = new File(TMP, "@2 test with white spaces").toPath();
+        Path testDir = TMP.toPath().resolve("@2 test with white spaces");
 
         URI testDirUri = new URI(toAbsoluteUri(testDir));
 
@@ -232,9 +233,9 @@ public class JarManifestForkConfigurationTest {
 
     @Test
     public void shouldMakeRelativeUriOnRealPlatform() throws Exception {
-        Path parentDir = new File(TMP, "test-parent-2").toPath();
+        Path parentDir = TMP.toPath().resolve("test-parent-2");
 
-        Path testDir = new File(TMP, "@3 test with white spaces").toPath();
+        Path testDir = TMP.toPath().resolve("@3 test with white spaces");
 
         ClasspathElementUri testDirUriPath = toClasspathElementUri(parentDir, testDir, dumpDirectory, true);
 

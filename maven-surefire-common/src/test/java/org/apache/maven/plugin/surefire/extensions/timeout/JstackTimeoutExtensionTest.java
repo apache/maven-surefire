@@ -19,6 +19,7 @@
 package org.apache.maven.plugin.surefire.extensions.timeout;
 
 import java.io.File;
+import java.lang.management.ManagementFactory;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collections;
@@ -172,8 +173,7 @@ class JstackTimeoutExtensionTest {
 
     private static long currentPidBestEffort() {
         try {
-            String name =
-                    java.lang.management.ManagementFactory.getRuntimeMXBean().getName();
+            String name = ManagementFactory.getRuntimeMXBean().getName();
             int at = name.indexOf('@');
             return at > 0 ? Long.parseLong(name.substring(0, at)) : -1L;
         } catch (RuntimeException e) {

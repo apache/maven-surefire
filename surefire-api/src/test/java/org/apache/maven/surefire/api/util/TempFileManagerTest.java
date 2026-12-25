@@ -83,6 +83,20 @@ public class TempFileManagerTest {
     }
 
     @Test
+    public void testDeleteForgetsTheFile() throws Exception {
+        TempFileManager tfm =
+                TempFileManager.instance(TempFileManagerTest.class.getSimpleName() + new Random().nextLong());
+        File tempFile = tfm.createTempFile("prefix", "suffix");
+
+        assertTrue(tfm.delete(tempFile));
+
+        assertThat(tempFile).doesNotExist();
+        List<File> tempFiles = getInternalState(tfm, "tempFiles");
+        assertThat(tempFiles).isEmpty();
+        tfm.deleteAll();
+    }
+
+    @Test
     public void testFileCreateTempFile() throws IOException {
         File tempFile = File.createTempFile("TempFileManager", ".tmp");
         assertTrue(tempFile.exists());

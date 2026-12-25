@@ -18,15 +18,21 @@
  */
 package org.apache.maven.surefire.its.jiras;
 
+import org.apache.maven.surefire.its.fixture.OutputValidator;
 import org.apache.maven.surefire.its.fixture.SurefireJUnit4IntegrationTestCase;
+import org.apache.maven.surefire.its.fixture.VerificationException;
 import org.junit.jupiter.api.Test;
 
 /**
- * SUREFIRE-818
+ * SUREFIRE-818: a test whose exception blows up when Surefire reads it (a throwing {@code getMessage()},
+ * {@code getLocalizedMessage()} or {@code getStackTrace()}, a null stack frame, a cause chain that loops back on
+ * itself) must still be reported as an error and fail the build.
  *
  * @author Kristian Rosenvold
  */
 public class Surefire818NpeIgnoresTestsIT extends SurefireJUnit4IntegrationTestCase {
+    private static final String JUNIT_VERSION = "5.9.1";
+
     @Test
     public void testBuildFailingWhenErrors() {
         unpack("surefire-818-ignored-tests-on-npe")
@@ -34,5 +40,45 @@ public class Surefire818NpeIgnoresTestsIT extends SurefireJUnit4IntegrationTestC
                 .withFailure()
                 .executeTest()
                 .assertTestSuiteResults(2, 0, 1, 0);
+    }
+
+    @Test
+    public void testErrorReportedWhenExceptionMessageThrows() {
+        OutputValidator validator = unpack("surefire-818-exception-message-throws", "-full-trace")
+                .setJUnitVersion(JUNIT_VERSION)
+                .setTestToRun("PassingTest,MessageThrowsTest,StackTraceThrowsTest,LocalizedMessageThrowsTest,"
+                        + "SelfThrowingTest,NullFrameTest")
+                .maven()
+                .withFailure()
+                .executeTest()
+                .assertTestSuiteResults(6, 5, 0, 0)
+                .verifyTextInLog("Tests run: 6, Failures: 0, Errors: 5, Skipped: 0");
+        // the report tools read the error type from here
+        validator
+                .getSurefireReportsXmlFile("TEST-jira818.MessageThrowsTest.xml")
+                .assertContainsText("type=\"jira818.MessageThrowsTest$BrokenMessageException\"");
+        validator
+                .getSurefireReportsXmlFile("TEST-jira818.LocalizedMessageThrowsTest.xml")
+                .assertContainsText("type=\"jira818.LocalizedMessageThrowsTest$NoLocaleException\"");
+    }
+
+    @Test
+    public void testErrorsReportedWithTrimmedStackTrace() throws VerificationException {
+        OutputValidator validator = unpack("surefire-818-exception-message-throws", "-trimmed-trace")
+                .setJUnitVersion(JUNIT_VERSION)
+                .sysProp("trimStackTrace", "true")
+                .maven()
+                .withFailure()
+                .executeTest()
+                .assertTestSuiteResults(7, 6, 0, 0)
+                .verifyTextInLog("Tests run: 7, Failures: 0, Errors: 6, Skipped: 0")
+                .verifyTextNotInLog("There was a timeout in the fork");
+        // the trimmed trace starts like the full one, so the report tools read the same error type
+        validator
+                .getSurefireReportsXmlFile("TEST-jira818.LocalizedMessageThrowsTest.xml")
+                .assertContainsText("type=\"jira818.LocalizedMessageThrowsTest$NoLocaleException\"");
+        validator
+                .getSurefireReportsXmlFile("TEST-jira818.SelfThrowingTest.xml")
+                .assertContainsText("type=\"jira818.SelfThrowingTest$SelfThrowingException\"");
     }
 }

@@ -119,4 +119,15 @@ public class ResolvedTestTest {
         assertTrue(test.matchAsInclusive("org/example/lowerTest/NestedInPackage.class", null));
         assertFalse(test.matchAsInclusive("org/example/other.class", null));
     }
+
+    @Test
+    public void testRegexPatternUsesForwardSlashesLikeTestClassFile() {
+        // Per inclusion-exclusion.md.vm: "Regex matches are done over paths using slashes ("/") ...
+        // Slashes here are forward, even on Windows." testClassFile (built by FileScanner) is always
+        // forward-slash too, so neither side of this match should ever be converted to the platform's
+        // separator - %regex[it/.*] must keep matching "it/ExampleIntegrationTest.class" everywhere.
+        ResolvedTest test = new ResolvedTest(CLASS, "it/.*", true);
+        assertTrue(test.matchAsInclusive("it/ExampleIntegrationTest.class", null));
+        assertFalse(test.matchAsInclusive("other/ExampleIntegrationTest.class", null));
+    }
 }

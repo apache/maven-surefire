@@ -31,9 +31,18 @@ github:
     squash:  true
     merge:   false
     rebase:  true
-  protected_branches:
-    master: { }
-    surefire-3.5.x: { }
+  rulesets:
+    - name: "Default Branch Protection"
+      type: branch
+      branches:
+        includes:
+          - "~DEFAULT_BRANCH"
+          - "surefire-4.x"
+    - name: "Archive Tags Protection"
+      type: tag
+      branches:
+        includes:
+          - "archive/*"
   pull_requests:
     del_branch_on_merge: true
   features:
@@ -62,12 +71,14 @@ project:
       - build-management
     programming_languages:
       - Java
+    version_method: semver
+    cycle_match: (\d+)\..*
   policy:
     announce_release_template_url: https://maven.apache.org/atr/templates/announce_release_template.txt
     start_vote_template_url: https://maven.apache.org/atr/templates/start_vote_template.txt
     finish_vote_template_url: https://maven.apache.org/atr/templates/finish_vote_template.txt
-    github_repository_name: maven-surefire
     download_path_suffix: surefire
+    auto_archive_prior_release: true
     vote_recipients:
       to: dev@maven.apache.org
     announce_recipients:
@@ -75,5 +86,9 @@ project:
       cc:
         - dev@maven.apache.org
         - users@maven.apache.org
+    vote_result_recipients:
+      cc:
+        - private@maven.apache.org
   features:
     atr_sync: true
+    atr_sync_mode: full

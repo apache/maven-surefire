@@ -38,8 +38,8 @@ public class JUnit4RunListenerIT extends SurefireJUnit4IntegrationTestCase {
         final OutputValidator outputValidator =
                 unpack().setJUnitVersion("4.12").executeTest().verifyErrorFreeLog();
         assertResults(outputValidator);
-        outputValidator.verifyTextInLog("testRunStarted null");
-        outputValidator.verifyTextInLog("testFinished");
+        outputValidator.verifyTextInLog("testRunStarted runListener.JUnit4RunListenerTest");
+        outputValidator.verifyTextInLog("testFinished simpleTest(runListener.JUnit4RunListenerTest)");
         outputValidator.verifyTextInLog("testRunFinished");
     }
 
@@ -50,8 +50,8 @@ public class JUnit4RunListenerIT extends SurefireJUnit4IntegrationTestCase {
                 .executeTest()
                 .verifyErrorFreeLog();
         assertResults(outputValidator);
-        outputValidator.verifyTextInLog("testRunStarted null");
-        outputValidator.verifyTextInLog("testFinished");
+        outputValidator.verifyTextInLog("testRunStarted runListener.JUnit4RunListenerTest");
+        outputValidator.verifyTextInLog("testFinished simpleTest(runListener.JUnit4RunListenerTest)");
         outputValidator.verifyTextInLog("testRunFinished");
     }
 

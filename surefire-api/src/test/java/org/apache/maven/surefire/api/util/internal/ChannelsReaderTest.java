@@ -34,6 +34,7 @@ import java.nio.channels.ClosedChannelException;
 import java.nio.channels.NonReadableChannelException;
 import java.nio.channels.ReadableByteChannel;
 import java.nio.channels.ShutdownChannelGroupException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
@@ -238,7 +239,7 @@ public class ChannelsReaderTest {
 
     @Test
     public void shouldUseFileChannel() throws IOException {
-        File f = java.nio.file.Files.createFile(tmp.resolve("test")).toFile();
+        File f = Files.createFile(tmp.resolve("test")).toFile();
         write(f.toPath(), new byte[] {1, 2, 3});
         FileInputStream is = new FileInputStream(f);
         ReadableByteChannel channel = Channels.newChannel(is);

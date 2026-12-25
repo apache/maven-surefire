@@ -132,6 +132,12 @@ public class SurefireMojo extends AbstractSurefireMojo implements SurefireReport
     /**
      * Kill the forked test process after a certain number of seconds. If set to 0, wait forever for the process, never
      * timing out.
+     * <p>
+     * Since 3.7.0 the time counts from the launch of the forked JVM until it starts its first test class, and from then
+     * on from the start of that test class, as before. So a fork that hangs before it runs any test is killed as well.
+     * A fork started with a debugger ({@code debugForkedProcess}, or a JDWP agent in {@code argLine},
+     * {@code JAVA_TOOL_OPTIONS} or {@code JDK_JAVA_OPTIONS}) is
+     * timed from its first test class only, since it may wait for the IDE to attach.
      *
      * @since 2.4
      */
@@ -196,7 +202,7 @@ public class SurefireMojo extends AbstractSurefireMojo implements SurefireReport
      * </code></pre>
      * Each include item may also contain a comma-separated sub-list of items, which will be treated as multiple
      * {@literal <include>} entries.<br>
-     * Since 2.19 a complex syntax is supported in one parameter (JUnit 4, JUnit 4.7+, TestNG):
+     * Since 2.19 a complex syntax is supported in one parameter:
      * <pre><code>
      * {@literal <include>}%regex[.*[Cat|Dog].*], Basic????, !Unstable*{@literal </include>}
      * {@literal <include>}%regex[.*[Cat|Dog].*], !%regex[pkg.*Slow.*.class], pkg{@literal /}**{@literal /}*Fast*.java{@literal </include>}
@@ -227,7 +233,7 @@ public class SurefireMojo extends AbstractSurefireMojo implements SurefireReport
      * <br>
      * Each exclude item may also contain a comma-separated sub-list of items, which will be treated as multiple
      * {@literal <exclude>} entries.<br>
-     * Since 2.19 a complex syntax is supported in one parameter (JUnit 4, JUnit 4.7+, TestNG):
+     * Since 2.19 a complex syntax is supported in one parameter:
      * <pre><code>
      * {@literal <exclude>}%regex[pkg.*Slow.*.class], Unstable*{@literal </exclude>}
      * </code></pre>
@@ -289,6 +295,23 @@ public class SurefireMojo extends AbstractSurefireMojo implements SurefireReport
      */
     @Parameter(property = "surefire.rerunFailingTestsCount", defaultValue = "0")
     private int rerunFailingTestsCount;
+
+    /**
+     * Runs only the tests that failed in the last run, e.g. {@code mvn test -Dsurefire.runLastFailed}.
+     * <br>
+     * It reads the XML reports of the last run, so don't run {@code clean} in between. It runs the tests that
+     * failed or had an error, and the test classes that didn't finish because the last run stopped early
+     * (fork crash, timeout, Maven killed). If nothing failed, no tests run. If there are no reports, all tests run.
+     * When a class has to run in full, for instance after a failure in its {@code @BeforeAll}, the other classes with
+     * a failed test run in full too.
+     * <br>
+     * Unlike {@code rerunFailingTestsCount}, which retries failing tests right away in the same run, this works
+     * across runs. The {@code test} parameter, includes and excludes still apply.
+     *
+     * @since 3.6.2
+     */
+    @Parameter(property = "surefire.runLastFailed", defaultValue = "false")
+    private boolean runLastFailed;
 
     /**
      * Set this to a value greater than 0 to fail the whole test set if the cumulative number of flakes reaches
@@ -555,6 +578,15 @@ public class SurefireMojo extends AbstractSurefireMojo implements SurefireReport
     @Override
     protected int getRerunFailingTestsCount() {
         return rerunFailingTestsCount;
+    }
+
+    @Override
+    protected boolean isRunLastFailed() {
+        return runLastFailed;
+    }
+
+    public void setRunLastFailed(boolean runLastFailed) {
+        this.runLastFailed = runLastFailed;
     }
 
     @Override

@@ -28,7 +28,7 @@
 
   <groupId>org.apache.maven.surefire</groupId>
   <artifactId>surefire</artifactId>
-  <version>3.6.2-SNAPSHOT</version>
+  <version>3.7.1-SNAPSHOT</version>
   <packaging>pom</packaging>
 
   <name>Apache Maven Surefire</name>
@@ -94,13 +94,14 @@
     <junit.jupiter.execution.parallel.enabled>true</junit.jupiter.execution.parallel.enabled>
     <junit.jupiter.execution.parallel.mode.classes.default>concurrent</junit.jupiter.execution.parallel.mode.classes.default>
     <junit.jupiter.execution.parallel.mode.default>same_thread</junit.jupiter.execution.parallel.mode.default>
-    <mavenVersion>3.10.0</mavenVersion>
-    <mavenVersion.prerequisite>3.6.3</mavenVersion.prerequisite>
-    <resolverVersion>2.0.24</resolverVersion>
-    <commonsLang3Version>3.21.0</commonsLang3Version>
+    <mavenVersion>3.9.16</mavenVersion>
+    <mavenVersion.prerequisite>3.9.0</mavenVersion.prerequisite>
+    <resolverVersion>1.9.27</resolverVersion>
+    <commonsLang3Version>3.22.0</commonsLang3Version>
     <commonsCompress>1.28.0</commonsCompress>
+    <commonsCodecVersion>1.23.0</commonsCodecVersion>
     <commonsIoVersion>2.22.0</commonsIoVersion>
-    <plexus-java-version>1.6.0</plexus-java-version>
+    <plexus-java-version>1.7.1</plexus-java-version>
     <!-- Do not upgrade, leads to test failures, MSHARED-1014 -->
     <mavenSharedUtilsVersion>3.5.0</mavenSharedUtilsVersion>
     <jacocoVersion>0.8.16</jacocoVersion>
@@ -111,9 +112,9 @@
     <maven.compiler.testTarget>${javaVersion}</maven.compiler.testTarget>
     <jvm9ArgsTests />
     <jvm.args.tests>${jvm9ArgsTests} -Xms32m -Xmx144m -XX:SoftRefLRUPolicyMSPerMB=50 -Djava.awt.headless=true -Djdk.net.URLClassPath.disableClassPathURLCheck=true</jvm.args.tests>
-    <project.build.outputTimestamp>2026-10-22T11:17:12Z</project.build.outputTimestamp>
+    <project.build.outputTimestamp>2026-12-10T01:15:32Z</project.build.outputTimestamp>
     <slf4jVersion>1.7.36</slf4jVersion>
-    <junit.version>5.14.4</junit.version>
+    <junit.version>5.14.5</junit.version>
   </properties>
 
   <dependencyManagement>
@@ -142,6 +143,12 @@
         <groupId>org.apache.commons</groupId>
         <artifactId>commons-compress</artifactId>
         <version>${commonsCompress}</version>
+      </dependency>
+      <!-- commons-compress brings 1.19.0, affected by CVE-2026-119078, and surefire-shared-utils shades it -->
+      <dependency>
+        <groupId>commons-codec</groupId>
+        <artifactId>commons-codec</artifactId>
+        <version>${commonsCodecVersion}</version>
       </dependency>
       <dependency>
         <groupId>org.apache.commons</groupId>
@@ -204,7 +211,7 @@
       <dependency>
         <groupId>org.xmlunit</groupId>
         <artifactId>xmlunit-core</artifactId>
-        <version>2.14.0</version>
+        <version>2.14.1</version>
       </dependency>
       <dependency>
         <groupId>org.htmlunit</groupId>
@@ -327,7 +334,7 @@
         <plugin>
           <groupId>org.codehaus.mojo</groupId>
           <artifactId>animal-sniffer-maven-plugin</artifactId>
-          <version>1.28</version>
+          <version>1.30.0</version>
         </plugin>
         <plugin>
           <groupId>org.apache.maven.plugins</groupId>
@@ -336,11 +343,11 @@
         </plugin>
         <plugin>
           <artifactId>maven-failsafe-plugin</artifactId>
-          <version>3.5.5</version>
+          <version>3.6.1</version>
         </plugin>
         <plugin>
           <artifactId>maven-surefire-plugin</artifactId>
-          <version>3.5.5</version>
+          <version>3.6.1</version>
           <!-- ${shadedVersion}, but resolved due to https://issues.apache.org/jira/browse/MRELEASE-799 -->
           <configuration>
             <properties>
@@ -363,7 +370,7 @@
               <groupId>org.apache.maven.surefire</groupId>
               <artifactId>surefire-shadefire</artifactId>
               <!-- ${shadedVersion}, but resolved due to https://issues.apache.org/jira/browse/MRELEASE-799 -->
-              <version>3.5.5</version>
+              <version>3.6.1</version>
             </dependency>
           </dependencies>
         </plugin>
@@ -371,7 +378,6 @@
           <artifactId>maven-release-plugin</artifactId>
           <configuration>
             <arguments>${arguments}</arguments>
-            <preparationGoals>clean install</preparationGoals>
             <commitByProject>false</commitByProject>
             <tagNameFormat>surefire-@{project.version}</tagNameFormat>
           </configuration>
@@ -490,7 +496,7 @@
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-surefire-report-plugin</artifactId>
         <!-- ${shadedVersion}, but resolved due to https://issues.apache.org/jira/browse/MRELEASE-799 -->
-        <version>3.5.5</version>
+        <version>3.6.1</version>
       </plugin>
     </plugins>
   </reporting>

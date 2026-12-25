@@ -36,7 +36,12 @@ public class SafeThrowable {
         try {
             return target.getLocalizedMessage();
         } catch (Throwable t) {
-            return t.getLocalizedMessage();
+            try {
+                return t.getLocalizedMessage();
+            } catch (Throwable e) {
+                // the error can be just as broken, or even the same exception thrown again
+                return null;
+            }
         }
     }
 
@@ -44,7 +49,11 @@ public class SafeThrowable {
         try {
             return target.getMessage();
         } catch (Throwable t) {
-            return t.getMessage();
+            try {
+                return t.getMessage();
+            } catch (Throwable e) {
+                return null;
+            }
         }
     }
 
