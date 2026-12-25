@@ -173,9 +173,15 @@ public class WrappedReportEntry implements TestSetReportEntry {
     }
 
     String getReportSourceName() {
-        String sourceName = getSourceName();
-        String sourceText = getSourceText();
-        return isBlank(sourceText) ? sourceName : sourceText;
+        return getReportSourceName(original);
+    }
+
+    /**
+     * The display name of the class, or its class name when it has none.
+     */
+    static String getReportSourceName(ReportEntry entry) {
+        String sourceText = entry.getSourceText();
+        return isBlank(sourceText) ? entry.getSourceName() : sourceText;
     }
 
     String getReportSourceName(String suffix) {

@@ -115,6 +115,24 @@ public class ConsoleOutputFileReporterTest {
     }
 
     @Test
+    public void testPhrasedFileNameFallsBackToTheClassName(@TempDir File reportDir) throws IOException {
+        TestSetReportEntry plain = new SimpleReportEntry(NORMAL_RUN, 1L, "pkg.PlainTest", null, null, null);
+        TestSetReportEntry phrased = new SimpleReportEntry(NORMAL_RUN, 2L, "pkg.PhrasedTest", "a phrase", null, null);
+        ConsoleOutputFileReporter reporter = new ConsoleOutputFileReporter(reportDir, null, true, null, "UTF-8");
+
+        reporter.testSetStarting(plain);
+        reporter.writeTestOutput((TestOutputReportEntry) stdOut("from plain"));
+        reporter.testSetCompleted(plain);
+        reporter.testSetStarting(phrased);
+        reporter.writeTestOutput((TestOutputReportEntry) stdOut("from phrased"));
+        reporter.testSetCompleted(phrased);
+        reporter.close();
+
+        assertThat(new File(reportDir, "pkg.PlainTest-output.txt")).hasContent("from plain");
+        assertThat(new File(reportDir, "a phrase-output.txt")).hasContent("from phrased");
+    }
+
+    @Test
     public void testNullReportFile() throws IOException {
         File reportDir = new File(new File(System.getProperty("user.dir"), "target"), "tmp3");
         if (Files.exists(reportDir.toPath())) {
