@@ -53,6 +53,7 @@ import org.apache.maven.surefire.api.testset.TestSetFailedException;
 import org.apache.maven.surefire.api.util.ReflectionUtils;
 import org.apache.maven.surefire.api.util.ScanResult;
 import org.apache.maven.surefire.api.util.TestsToRun;
+import org.apache.maven.surefire.shared.lang3.ClassUtils;
 import org.apache.maven.surefire.shared.lang3.StringUtils;
 import org.junit.platform.commons.JUnitException;
 import org.junit.platform.engine.ConfigurationParameters;
@@ -688,13 +689,20 @@ public class JUnitPlatformProvider extends AbstractProvider {
 
     private boolean hasCategoryAnnotationValue(
             Annotation[] annotations, Class<?> categoryClass, List<String> categories) {
-        Optional<Annotation> anno = stream(annotations)
+        return stream(annotations)
                 .filter(annotation -> annotation.annotationType().equals(categoryClass))
-                .findFirst();
-        if (anno.isPresent()) {
-            List<String> catValues = getCategoryValueClassName(of(anno.get()));
-            catValues.addAll(getCategoryValueClassSimpleName(of(anno.get())));
-            return catValues.stream().anyMatch(categories::contains);
+                .flatMap(annotation -> stream(getCategoryValue(annotation)))
+                .anyMatch(category -> isInCategories(category, categories));
+    }
+
+    /**
+     * As in JUnit 4, a category also belongs to the categories it extends or implements.
+     */
+    private static boolean isInCategories(Class<?> category, List<String> categories) {
+        for (Class<?> type : ClassUtils.hierarchy(category, ClassUtils.Interfaces.INCLUDE)) {
+            if (categories.contains(type.getName()) || categories.contains(type.getSimpleName())) {
+                return true;
+            }
         }
         return false;
     }
@@ -712,32 +720,12 @@ public class JUnitPlatformProvider extends AbstractProvider {
         }
     }
 
-    private List<String> getCategoryValueClassName(Optional<Object> instance) {
-        Optional<Class<?>> optionalClass = getCategoryClass();
-        if (optionalClass.isPresent()) {
-            try {
-                Class<?>[] classes =
-                        (Class<?>[]) optionalClass.get().getMethod("value").invoke(instance.get());
-                return stream(classes).map(Class::getName).collect(Collectors.toList());
-            } catch (Exception e) {
-                // ignore
-            }
+    private static Class<?>[] getCategoryValue(Annotation category) {
+        try {
+            return ReflectionUtils.invokeGetter(category.annotationType(), category, "value");
+        } catch (Exception e) {
+            return new Class<?>[0];
         }
-        return Collections.emptyList();
-    }
-
-    private List<String> getCategoryValueClassSimpleName(Optional<Object> instance) {
-        Optional<Class<?>> optionalClass = getCategoryClass();
-        if (optionalClass.isPresent()) {
-            try {
-                Class<?>[] classes =
-                        (Class<?>[]) optionalClass.get().getMethod("value").invoke(instance.get());
-                return stream(classes).map(Class::getSimpleName).collect(Collectors.toList());
-            } catch (Exception e) {
-                // ignore
-            }
-        }
-        return Collections.emptyList();
     }
 
     private Map<String, String> newConfigurationParameters() {

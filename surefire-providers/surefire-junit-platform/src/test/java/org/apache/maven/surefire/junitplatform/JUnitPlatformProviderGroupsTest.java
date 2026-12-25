@@ -109,6 +109,19 @@ public class JUnitPlatformProviderGroupsTest {
     }
 
     @Test
+    public void groupsMatchJUnit4SubCategories() {
+        // slowest is in SlowestTests, which extends SlowerTests, which implements SlowTests
+        assertTrue(isIncluded(provider(true, SlowTests.class.getName(), null), vintageTest("slowest")));
+        assertFalse(isIncluded(provider(true, null, SlowTests.class.getName()), vintageTest("slowest")));
+    }
+
+    @Test
+    public void groupsDoNotMatchJUnit4ParentCategories() {
+        assertFalse(isIncluded(provider(true, SlowerTests.class.getName(), null), vintageTest("slow")));
+        assertTrue(isIncluded(provider(true, null, SlowerTests.class.getName()), vintageTest("slow")));
+    }
+
+    @Test
     public void categoryFiltersIgnoreMethodsThatCannotBeFound() {
         TestDescriptor unknown = vintageTest("not a java method");
 
@@ -270,9 +283,16 @@ public class JUnitPlatformProviderGroupsTest {
 
     interface SlowTests {}
 
+    static class SlowerTests implements SlowTests {}
+
+    static class SlowestTests extends SlowerTests {}
+
     static class CategorizedTestClass {
         @Category(SlowTests.class)
         public void slow() {}
+
+        @Category(SlowestTests.class)
+        public void slowest() {}
 
         public void fast() {}
     }
