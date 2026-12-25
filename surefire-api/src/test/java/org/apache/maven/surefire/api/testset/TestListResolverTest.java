@@ -274,6 +274,20 @@ public class TestListResolverTest {
     }
 
     @Test
+    public void testDottedPackageWildcardWithSubPackages() {
+        TestListResolver included = new TestListResolver("dev.aspectj.**.*");
+        TestListResolver excluded = new TestListResolver("!dev.aspectj.**.*");
+        for (String cls : new String[] {
+            "dev/aspectj/MyTest.class", "dev/aspectj/sub/MyTest.class", "dev/aspectj/sub/deep/MyTest.class"
+        }) {
+            assertTrue(included.shouldRun(cls, null), cls);
+            assertFalse(excluded.shouldRun(cls, null), cls);
+        }
+        assertFalse(included.shouldRun("dev/aspectjx/MyTest.class", null));
+        assertTrue(excluded.shouldRun("dev/aspectjx/MyTest.class", null));
+    }
+
+    @Test
     public void testDottedAndSlashPackageWildcardsInAnyOrder() {
         assertTrue(new TestListResolver("dev/aspectj/*,dev.aspectj.*").shouldRun("dev/aspectj.class", null));
         assertTrue(new TestListResolver("dev.aspectj.*,dev/aspectj/*").shouldRun("dev/aspectj.class", null));

@@ -340,6 +340,10 @@ public final class ResolvedTest {
         if (isFileNamePattern || dottedName.indexOf('\\') != -1 || lastDot == dottedName.length() - 1) {
             return false;
         }
+        // dev.aspectj.**.* is the package and everything below it
+        if (dottedName.endsWith(".**")) {
+            return true;
+        }
         // not isLowerCase: names like _123name have no case, and JDKs disagree on some alphabets
         int first = dottedName.codePointAt(lastDot + 1);
         return Character.isJavaIdentifierStart(first) && !Character.isUpperCase(first);

@@ -79,6 +79,12 @@ public class ResolvedTestTest {
 
         classFileName = fromFullyQualifiedClass("dev.*");
         assertEquals("dev/*", classFileName);
+
+        classFileName = fromFullyQualifiedClass("dev.aspectj.**.*");
+        assertEquals("dev/aspectj/**/*", classFileName);
+
+        classFileName = fromFullyQualifiedClass("**.*");
+        assertEquals("**.*", classFileName);
     }
 
     @Test
