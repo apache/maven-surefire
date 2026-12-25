@@ -125,6 +125,22 @@ public class ForkStarterTest {
     }
 
     @Test
+    public void shouldExplainThatTestsNeedNewerJdk() {
+        Throwable cause = new UnsupportedClassVersionError("class file version 99.0");
+        assertThat(ForkStarter.cannotListTests(cause))
+                .hasMessageContaining("compiled with a newer JDK than the one running Maven")
+                .hasCause(cause);
+    }
+
+    @Test
+    public void shouldShowWhyTestsCannotBeListed() {
+        Throwable cause = new IllegalStateException("no database configured");
+        assertThat(ForkStarter.cannotListTests(cause))
+                .hasMessage("Unable to list the tests to run: java.lang.IllegalStateException: no database configured")
+                .hasCause(cause);
+    }
+
+    @Test
     public void processShouldExitWithoutSayingGoodBye() throws Exception {
         ReporterConfiguration reporterConfiguration = new ReporterConfiguration(tmp, true);
 

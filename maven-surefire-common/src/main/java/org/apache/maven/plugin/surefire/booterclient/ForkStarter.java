@@ -72,6 +72,7 @@ import org.apache.maven.surefire.api.provider.SurefireProvider;
 import org.apache.maven.surefire.api.report.StackTraceWriter;
 import org.apache.maven.surefire.api.suite.RunResult;
 import org.apache.maven.surefire.api.util.DefaultScanResult;
+import org.apache.maven.surefire.api.util.SurefireReflectionException;
 import org.apache.maven.surefire.api.util.TempFileManager;
 import org.apache.maven.surefire.booter.AbstractPathConfiguration;
 import org.apache.maven.surefire.booter.PropertiesWrapper;
@@ -839,17 +840,29 @@ public class ForkStarter {
                     startupConfiguration, providerConfiguration, unifiedClassLoader, reporterFactory);
             SurefireProvider surefireProvider = providerFactory.createProvider(false);
             return surefireProvider.getSuites();
-        } catch (UnsupportedClassVersionError e) {
-            throw new SurefireBooterForkException(
-                    "Could not load the test classes to figure out which tests to run. This usually means the tests "
-                            + "were compiled with a newer JDK than the one running Maven, and forking (forkCount greater "
-                            + "than 1 or reuseForks=false) needs to list the tests using Maven's own JVM. Point the "
-                            + "'jvm' parameter or a 'jdk' toolchain at a JDK that is at least as new as the one used to "
-                            + "compile the tests.",
-                    e);
         } catch (SurefireExecutionException e) {
             throw new SurefireBooterForkException("Unable to create classloader to find test suites", e);
+        } catch (SurefireReflectionException e) {
+            // errors thrown inside the provider arrive wrapped
+            throw cannotListTests(e.getCause());
+        } catch (UnsupportedClassVersionError e) {
+            throw cannotListTests(e);
         }
+    }
+
+    /**
+     * An unchecked exception would stop the build before Failsafe gets to post-integration-test, so use the one the
+     * mojos know how to report.
+     */
+    static SurefireBooterForkException cannotListTests(Throwable cause) {
+        String message = cause instanceof UnsupportedClassVersionError
+                ? "Could not load the test classes to figure out which tests to run. This usually means the tests "
+                        + "were compiled with a newer JDK than the one running Maven, and forking (forkCount greater "
+                        + "than 1 or reuseForks=false) needs to list the tests using Maven's own JVM. Point the "
+                        + "'jvm' parameter or a 'jdk' toolchain at a JDK that is at least as new as the one used to "
+                        + "compile the tests."
+                : "Unable to list the tests to run: " + cause;
+        return new SurefireBooterForkException(message, cause);
     }
 
     /**
