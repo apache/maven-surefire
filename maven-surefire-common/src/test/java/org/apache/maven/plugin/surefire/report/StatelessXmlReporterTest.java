@@ -18,12 +18,14 @@
  */
 package org.apache.maven.plugin.surefire.report;
 
-import java.io.ByteArrayOutputStream;
+import javax.xml.parsers.DocumentBuilderFactory;
+
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.RandomAccessFile;
+import java.io.Reader;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.Buffer;
@@ -32,6 +34,7 @@ import java.nio.file.Path;
 import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
+import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -40,6 +43,7 @@ import org.apache.maven.surefire.api.report.ReportEntry;
 import org.apache.maven.surefire.api.report.SafeThrowable;
 import org.apache.maven.surefire.api.report.SimpleReportEntry;
 import org.apache.maven.surefire.api.report.StackTraceWriter;
+import org.apache.maven.surefire.shared.io.IOUtils;
 import org.apache.maven.surefire.shared.xml.Xpp3Dom;
 import org.apache.maven.surefire.shared.xml.Xpp3DomBuilder;
 import org.junit.jupiter.api.AfterEach;
@@ -49,6 +53,7 @@ import org.junit.jupiter.api.Test;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.nio.file.Files.readAllLines;
 import static java.util.Collections.emptyMap;
+import static java.util.Collections.singletonMap;
 import static org.apache.maven.plugin.surefire.report.ReportEntryType.ERROR;
 import static org.apache.maven.plugin.surefire.report.ReportEntryType.SKIPPED;
 import static org.apache.maven.plugin.surefire.report.ReportEntryType.SUCCESS;
@@ -278,6 +283,87 @@ public class StatelessXmlReporterTest {
         assertEquals(
                 stdErrPrefix + "?&-&amp;&#163; &amp#0;&amp#31;",
                 tcb.getChild("system-err").getValue());
+    }
+
+    @Test
+    public void testCharactersIllegalInXmlAreReplaced() throws Exception {
+        // the emoji is legal and must stay as it is
+        String illegal = "\uFFFE\uFFFF\u0001 \uD83D\uDE00";
+        String inAttribute = "&#65534;&#65535;&#1; \uD83D\uDE00";
+        String inText = "&amp#65534;&amp#65535;&amp#1; \uD83D\uDE00";
+        StackTraceWriter trace = new DeserializedStacktraceWriter(null, null, "trace " + illegal);
+        ReportEntry failed = new SimpleReportEntry(
+                NORMAL_RUN,
+                0L,
+                getClass().getName(),
+                null,
+                "name " + illegal,
+                null,
+                trace,
+                13,
+                "message " + illegal,
+                emptyMap());
+        stats.testError(new WrappedReportEntry(
+                failed, ERROR, 1771085631L, 13, createStdOutput("out " + illegal), createStdOutput("err " + illegal)));
+
+        Xpp3Dom testSuite = writeReport(singletonMap("key " + illegal, "value " + illegal));
+
+        Xpp3Dom property = testSuite.getChild("properties").getChild("property");
+        assertEquals("key " + inAttribute, property.getAttribute("name"));
+        assertEquals("value " + inAttribute, property.getAttribute("value"));
+        Xpp3Dom testCase = testSuite.getChild("testcase");
+        assertEquals("name " + inAttribute, testCase.getAttribute("name"));
+        Xpp3Dom error = testCase.getChild("error");
+        assertEquals("message " + inAttribute, error.getAttribute("message"));
+        assertEquals("trace " + inText, error.getValue());
+        assertEquals("out " + inText, testCase.getChild("system-out").getValue());
+        assertEquals("err " + inText, testCase.getChild("system-err").getValue());
+    }
+
+    /**
+     * Long output is read in parts, and a part can end anywhere, even inside a character or inside "]]>".
+     */
+    @Test
+    public void testLongOutputIsKept() throws Exception {
+        StringBuilder output = new StringBuilder();
+        for (int i = 0; i < 20_000; i++) {
+            output.append("]]>\uD83D\uDE00").append(i % 7 == 0 ? "]" : "");
+        }
+        ReportEntry passed = new SimpleReportEntry(NORMAL_RUN, 0L, getClass().getName(), null, TEST_ONE, null, 13);
+        stats.testSucceeded(
+                new WrappedReportEntry(passed, SUCCESS, 1771085631L, 13, createStdOutput(output.toString()), null));
+
+        Xpp3Dom testCase = writeReport(emptyMap()).getChild("testcase");
+
+        assertEquals(output.toString(), testCase.getChild("system-out").getValue());
+    }
+
+    private Xpp3Dom writeReport(Map<String, String> systemProperties) throws Exception {
+        ReportEntry testSet = new SimpleReportEntry(NORMAL_RUN, 0L, getClass().getName(), null, null, null, 12);
+        StatelessXmlReporter reporter = new StatelessXmlReporter(
+                reportDir,
+                null,
+                false,
+                0,
+                new ConcurrentHashMap<>(),
+                XSD,
+                "3.0.2",
+                false,
+                false,
+                false,
+                false,
+                true,
+                true,
+                false);
+        reporter.testSetCompleted(
+                new WrappedReportEntry(testSet, null, 1771085631L, 12, null, null, systemProperties), stats);
+
+        expectedReportFile = new File(reportDir, "TEST-" + getClass().getName() + ".xml");
+        // a real parser, it rejects what XML does not allow
+        DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(expectedReportFile);
+        try (Reader reader = new InputStreamReader(new FileInputStream(expectedReportFile), UTF_8)) {
+            return Xpp3DomBuilder.build(reader);
+        }
     }
 
     @Test
@@ -824,9 +910,9 @@ public class StatelessXmlReporterTest {
             expectedContent.append('A').append('B').append(NL);
         }
         expectedContent.append("null").append("null").append(NL);
-        ByteArrayOutputStream read = new ByteArrayOutputStream(150_000);
-        out.writeTo(read);
-        assertThat(read.toString()).isEqualTo(expectedContent.toString());
+        try (Reader reader = out.openReader()) {
+            assertThat(IOUtils.toString(reader)).isEqualTo(expectedContent.toString());
+        }
 
         out.free();
     }
