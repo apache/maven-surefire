@@ -28,11 +28,14 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.List;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.Semaphore;
 
 import org.apache.commons.io.FileUtils;
+import org.apache.maven.plugin.surefire.log.api.ConsoleLogger;
+import org.apache.maven.plugin.surefire.log.api.ConsoleLoggerUtils;
 import org.apache.maven.surefire.api.util.SureFireFileManager;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -41,6 +44,11 @@ import org.junit.jupiter.api.parallel.Isolated;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 
 /**
  * Tests for {@link ForkedBooter}.
@@ -58,6 +66,50 @@ public class ForkedBooterTest {
             }
         }
         throw new NoSuchMethodException(clazz.getName() + "." + methodName);
+    }
+
+    @Test
+    public void shouldLogEveryCauseOnce() {
+        ConsoleLogger logger = mock(ConsoleLogger.class);
+        Exception root = new IllegalStateException("root");
+        Exception failure = new Exception("discovery failed", new RuntimeException(root));
+
+        ForkedBooter.logFailure(logger, failure);
+
+        verify(logger)
+                .error("discovery failed: java.lang.RuntimeException: java.lang.IllegalStateException: root", failure);
+    }
+
+    @Test
+    public void shouldLogTypeOfFailureWithoutMessage() {
+        ConsoleLogger logger = mock(ConsoleLogger.class);
+        Exception failure = new IllegalStateException();
+
+        ForkedBooter.logFailure(logger, failure);
+
+        verify(logger).error("java.lang.IllegalStateException", failure);
+    }
+
+    @Test
+    public void shouldLogFailureWhichCannotBePrinted() {
+        List<String> printed = new ArrayList<>();
+        ConsoleLogger logger = mock(ConsoleLogger.class);
+        // the real logger prints the stack trace, which needs the message of every cause
+        doAnswer(invocation -> printed.add(ConsoleLoggerUtils.toString(invocation.getArgument(1))))
+                .when(logger)
+                .error(anyString(), any(Throwable.class));
+
+        ForkedBooter.logFailure(logger, new Exception("discovery failed", new BrokenException()));
+
+        assertThat(printed).hasSize(1);
+        assertThat(printed.get(0)).contains("discovery failed: " + BrokenException.class.getName());
+    }
+
+    private static class BrokenException extends RuntimeException {
+        @Override
+        public String getMessage() {
+            throw new NullPointerException("broken getMessage()");
+        }
     }
 
     @Test
