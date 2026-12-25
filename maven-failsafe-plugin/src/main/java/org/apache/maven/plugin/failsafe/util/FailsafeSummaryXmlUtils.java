@@ -18,9 +18,14 @@
  */
 package org.apache.maven.plugin.failsafe.util;
 
+import javax.xml.XMLConstants;
+import javax.xml.parsers.DocumentBuilder;
+import javax.xml.parsers.DocumentBuilderFactory;
+import javax.xml.parsers.ParserConfigurationException;
 import javax.xml.xpath.XPath;
 import javax.xml.xpath.XPathExpressionException;
 import javax.xml.xpath.XPathFactory;
+import javax.xml.xpath.XPathFactoryConfigurationException;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -32,8 +37,10 @@ import java.nio.file.StandardOpenOption;
 import java.util.Locale;
 
 import org.apache.maven.surefire.api.suite.RunResult;
+import org.w3c.dom.Document;
 import org.w3c.dom.Node;
 import org.xml.sax.InputSource;
+import org.xml.sax.SAXException;
 
 import static java.lang.Boolean.parseBoolean;
 import static java.lang.Integer.parseInt;
@@ -49,6 +56,14 @@ import static org.apache.maven.surefire.shared.lang3.StringUtils.isBlank;
  * @since 2.20
  */
 public final class FailsafeSummaryXmlUtils {
+    private static final String FEATURE_DISALLOW_DOCTYPE_DECL = "http://apache.org/xml/features/disallow-doctype-decl";
+    private static final String FEATURE_EXTERNAL_GENERAL_ENTITIES =
+            "http://xml.org/sax/features/external-general-entities";
+    private static final String FEATURE_EXTERNAL_PARAMETER_ENTITIES =
+            "http://xml.org/sax/features/external-parameter-entities";
+    private static final String FEATURE_LOAD_EXTERNAL_DTD =
+            "http://apache.org/xml/features/nonvalidating/load-external-dtd";
+
     private static final String FAILSAFE_SUMMARY_XML_SCHEMA_LOCATION =
             "https://maven.apache.org/surefire/maven-surefire-plugin/xsd/failsafe-summary.xsd";
 
@@ -74,11 +89,13 @@ public final class FailsafeSummaryXmlUtils {
     }
 
     public static RunResult toRunResult(File failsafeSummaryXml) throws IOException {
-        XPathFactory xpathFactory = XPathFactory.newInstance();
-        XPath xpath = xpathFactory.newXPath();
-
         try (Reader reader = new InputStreamReader(new FileInputStream(failsafeSummaryXml), UTF_8)) {
-            Node root = (Node) xpath.evaluate("/", new InputSource(reader), NODE);
+            XPathFactory xpathFactory = XPathFactory.newInstance();
+            xpathFactory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+            XPath xpath = xpathFactory.newXPath();
+
+            Document document = createSecureDocumentBuilder().parse(new InputSource(reader));
+            Node root = (Node) xpath.evaluate("/", document, NODE);
 
             String completed = xpath.evaluate("/failsafe-summary/completed", root);
             String errors = xpath.evaluate("/failsafe-summary/errors", root);
@@ -98,9 +115,27 @@ public final class FailsafeSummaryXmlUtils {
                     isBlank(flakes) ? 0 : parseInt(flakes),
                     isBlank(failureMessage) ? null : unescapeXml(failureMessage),
                     parseBoolean(timeout));
-        } catch (XPathExpressionException | NumberFormatException e) {
+        } catch (ParserConfigurationException
+                | SAXException
+                | XPathFactoryConfigurationException
+                | XPathExpressionException
+                | NumberFormatException e) {
             throw new IOException("Could not parse " + failsafeSummaryXml.getPath(), e);
         }
+    }
+
+    private static DocumentBuilder createSecureDocumentBuilder() throws ParserConfigurationException {
+        DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
+        factory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+        factory.setFeature(FEATURE_DISALLOW_DOCTYPE_DECL, true);
+        factory.setFeature(FEATURE_EXTERNAL_GENERAL_ENTITIES, false);
+        factory.setFeature(FEATURE_EXTERNAL_PARAMETER_ENTITIES, false);
+        factory.setFeature(FEATURE_LOAD_EXTERNAL_DTD, false);
+        factory.setXIncludeAware(false);
+        factory.setExpandEntityReferences(false);
+        factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
+        factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
+        return factory.newDocumentBuilder();
     }
 
     public static void fromRunResultToFile(RunResult fromRunResult, File toFailsafeSummaryXml) throws IOException {
