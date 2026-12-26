@@ -20,11 +20,13 @@ package org.apache.maven.plugin.surefire.report;
 
 import java.io.BufferedOutputStream;
 import java.io.File;
-import java.io.FilterOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.io.PrintWriter;
+import java.io.Reader;
+import java.io.StringReader;
+import java.io.Writer;
 import java.nio.file.Files;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -165,11 +167,8 @@ public class StatelessXmlReporter implements StatelessReportEventListener<Wrappe
         Map<String, Map<TestMethodKey, List<WrappedReportEntry>>> classMethodStatistics =
                 arrangeMethodStatistics(testSetReportEntry, testSetStats);
 
-        // The Java Language Spec:
-        // "Note that the close methods of resources are called in the opposite order of their creation."
-        try (OutputStream outputStream = getOutputStream(testSetReportEntry);
-                OutputStreamWriter fw = getWriter(outputStream)) {
-            XMLWriter ppw = new PrettyPrintXMLWriter(new PrintWriter(fw), XML_INDENT, XML_NL, UTF_8.name(), null);
+        try (Writer writer = getWriter(testSetReportEntry)) {
+            ReportXmlWriter ppw = new ReportXmlWriter(writer);
 
             createTestSuiteElement(ppw, testSetReportEntry, classMethodStatistics); // TestSuite
 
@@ -199,7 +198,7 @@ public class StatelessXmlReporter implements StatelessReportEventListener<Wrappe
                     classMethodStatistics.entrySet()) {
                 Map<TestMethodKey, List<WrappedReportEntry>> methodStatistics = statistics.getValue();
                 for (Entry<TestMethodKey, List<WrappedReportEntry>> thisMethodRuns : methodStatistics.entrySet()) {
-                    serializeTestClass(outputStream, fw, ppw, thisMethodRuns.getValue(), methodStatistics);
+                    serializeTestClass(ppw, thisMethodRuns.getValue(), methodStatistics);
                 }
             }
 
@@ -241,47 +240,40 @@ public class StatelessXmlReporter implements StatelessReportEventListener<Wrappe
     }
 
     private void serializeTestClass(
-            OutputStream outputStream,
-            OutputStreamWriter fw,
-            XMLWriter ppw,
+            ReportXmlWriter ppw,
             List<WrappedReportEntry> methodEntries,
             Map<TestMethodKey, List<WrappedReportEntry>> methodStatistics)
             throws IOException {
         if (rerunFailingTestsCount > 0) {
-            serializeTestClassWithRerun(outputStream, fw, ppw, methodEntries, methodStatistics);
+            serializeTestClassWithRerun(ppw, methodEntries, methodStatistics);
         } else {
             // rerunFailingTestsCount is smaller than 1, but for some reasons a test could be run
             // for more than once
-            serializeTestClassWithoutRerun(outputStream, fw, ppw, methodEntries);
+            serializeTestClassWithoutRerun(ppw, methodEntries);
         }
     }
 
-    private void serializeTestClassWithoutRerun(
-            OutputStream outputStream, OutputStreamWriter fw, XMLWriter ppw, List<WrappedReportEntry> methodEntries)
+    private void serializeTestClassWithoutRerun(ReportXmlWriter ppw, List<WrappedReportEntry> methodEntries)
             throws IOException {
         for (WrappedReportEntry methodEntry : methodEntries) {
             startTestElement(ppw, methodEntry);
             if (methodEntry.getReportEntryType() != SUCCESS) {
                 getTestProblems(
-                        fw,
                         ppw,
                         methodEntry,
                         trimStackTrace,
-                        outputStream,
                         methodEntry.getReportEntryType().getXmlTag(),
                         false);
             }
             if (methodEntry.getReportEntryType() != SUCCESS || enableOutErrElements) {
-                createOutErrElements(fw, ppw, methodEntry, outputStream);
+                createOutErrElements(ppw, methodEntry);
             }
             ppw.endElement();
         }
     }
 
     private void serializeTestClassWithRerun(
-            OutputStream outputStream,
-            OutputStreamWriter fw,
-            XMLWriter ppw,
+            ReportXmlWriter ppw,
             List<WrappedReportEntry> methodEntries,
             Map<TestMethodKey, List<WrappedReportEntry>> methodStatistics)
             throws IOException {
@@ -308,27 +300,23 @@ public class StatelessXmlReporter implements StatelessReportEventListener<Wrappe
                     if (firstRun) {
                         firstRun = false;
                         getTestProblems(
-                                fw,
                                 ppw,
                                 singleRunEntry,
                                 trimStackTrace,
-                                outputStream,
                                 singleRunEntry.getReportEntryType().getXmlTag(),
                                 false);
-                        createOutErrElements(fw, ppw, singleRunEntry, outputStream);
+                        createOutErrElements(ppw, singleRunEntry);
                     } else if (singleRunEntry.getReportEntryType() == SKIPPED) {
                         // The version 3.1.0 should produce a new XSD schema with version 3.1.0, see SUREFIRE-1986,
                         // and the XSD schema should add a new element "rerunSkipped"
                         // then ReportEntryType should update the enum to SKIPPED( "skipped", "", "rerunSkipped" ).
                         // The teams should be notified - Jenkins reports.
-                        addCommentElementTestCase("a skipped test execution in re-run phase", fw, ppw, outputStream);
+                        addCommentElementTestCase("a skipped test execution in re-run phase", ppw);
                     } else {
                         getTestProblems(
-                                fw,
                                 ppw,
                                 singleRunEntry,
                                 trimStackTrace,
-                                outputStream,
                                 singleRunEntry.getReportEntryType().getRerunXmlTag(),
                                 true);
                     }
@@ -348,14 +336,12 @@ public class StatelessXmlReporter implements StatelessReportEventListener<Wrappe
                 startTestElement(ppw, firstOrSuccessful);
                 for (WrappedReportEntry singleRunEntry : methodEntries) {
                     if (singleRunEntry.getReportEntryType() == SKIPPED) {
-                        addCommentElementTestCase("a skipped test execution in re-run phase", fw, ppw, outputStream);
+                        addCommentElementTestCase("a skipped test execution in re-run phase", ppw);
                     } else if (singleRunEntry.getReportEntryType() != SUCCESS) {
                         getTestProblems(
-                                fw,
                                 ppw,
                                 singleRunEntry,
                                 trimStackTrace,
-                                outputStream,
                                 singleRunEntry.getReportEntryType().getFlakyXmlTag(),
                                 true);
                     }
@@ -365,11 +351,9 @@ public class StatelessXmlReporter implements StatelessReportEventListener<Wrappe
             case SKIPPED:
                 startTestElement(ppw, firstMethodEntry);
                 getTestProblems(
-                        fw,
                         ppw,
                         firstMethodEntry,
                         trimStackTrace,
-                        outputStream,
                         firstMethodEntry.getReportEntryType().getXmlTag(),
                         false);
                 ppw.endElement();
@@ -472,18 +456,15 @@ public class StatelessXmlReporter implements StatelessReportEventListener<Wrappe
         return methodRunHistory;
     }
 
-    private OutputStream getOutputStream(WrappedReportEntry testSetReportEntry) throws IOException {
+    private Writer getWriter(WrappedReportEntry testSetReportEntry) throws IOException {
         File reportFile = getReportFile(testSetReportEntry);
         File reportDir = reportFile.getParentFile();
         //noinspection ResultOfMethodCallIgnored
         reportFile.delete();
         //noinspection ResultOfMethodCallIgnored
         reportDir.mkdirs();
-        return new BufferedOutputStream(Files.newOutputStream(reportFile.toPath()), 64 * 1024);
-    }
-
-    private static OutputStreamWriter getWriter(OutputStream fos) {
-        return new OutputStreamWriter(fos, UTF_8);
+        OutputStream outputStream = new BufferedOutputStream(Files.newOutputStream(reportFile.toPath()), 64 * 1024);
+        return new OutputStreamWriter(outputStream, UTF_8);
     }
 
     private File getReportFile(WrappedReportEntry report) {
@@ -495,7 +476,7 @@ public class StatelessXmlReporter implements StatelessReportEventListener<Wrappe
     private void startTestElement(XMLWriter ppw, WrappedReportEntry report) throws IOException {
         ppw.startElement("testcase");
         String name = phrasedMethodName ? report.getReportName() : report.getName();
-        ppw.addAttribute("name", name == null ? "" : extraEscapeAttribute(name));
+        ppw.addAttribute("name", name == null ? "" : name);
 
         if (report.getGroup() != null) {
             ppw.addAttribute("group", report.getGroup());
@@ -505,7 +486,7 @@ public class StatelessXmlReporter implements StatelessReportEventListener<Wrappe
                 ? report.getReportSourceName(reportNameSuffix)
                 : report.getSourceQualifiedName(reportNameSuffix);
         if (className != null) {
-            ppw.addAttribute("classname", extraEscapeAttribute(className));
+            ppw.addAttribute("classname", className);
         }
 
         if (report.getElapsed() != null) {
@@ -532,7 +513,7 @@ public class StatelessXmlReporter implements StatelessReportEventListener<Wrappe
         String reportName = phrasedSuiteName
                 ? report.getReportSourceName(reportNameSuffix)
                 : report.getSourceName(reportNameSuffix);
-        ppw.addAttribute("name", reportName == null ? "" : extraEscapeAttribute(reportName));
+        ppw.addAttribute("name", reportName == null ? "" : reportName);
 
         if (report.getGroup() != null) {
             ppw.addAttribute("group", report.getGroup());
@@ -590,11 +571,9 @@ public class StatelessXmlReporter implements StatelessReportEventListener<Wrappe
     }
 
     private static void getTestProblems(
-            OutputStreamWriter outputStreamWriter,
-            XMLWriter ppw,
+            ReportXmlWriter ppw,
             WrappedReportEntry report,
             boolean trimStackTrace,
-            OutputStream fw,
             String testErrorType,
             boolean createNestedOutErrElements)
             throws IOException {
@@ -603,7 +582,7 @@ public class StatelessXmlReporter implements StatelessReportEventListener<Wrappe
         String stackTrace = report.getStackTrace(trimStackTrace);
 
         if (report.getMessage() != null && !report.getMessage().isEmpty()) {
-            ppw.addAttribute("message", extraEscapeAttribute(report.getMessage()));
+            ppw.addAttribute("message", report.getMessage());
         }
 
         if (report.getStackTraceWriter() != null) {
@@ -626,43 +605,32 @@ public class StatelessXmlReporter implements StatelessReportEventListener<Wrappe
         if (createNestedOutErrElements) {
             ppw.startElement("stackTrace");
             if (stackTrace != null) {
-                extraEscapeElementValue(stackTrace, outputStreamWriter, ppw, fw);
+                ppw.writeCdata(new StringReader(stackTrace));
             }
             ppw.endElement();
 
-            createOutErrElements(outputStreamWriter, ppw, report, fw);
+            createOutErrElements(ppw, report);
         } else if (stackTrace != null) {
-            extraEscapeElementValue(stackTrace, outputStreamWriter, ppw, fw);
+            ppw.writeCdata(new StringReader(stackTrace));
         }
 
         ppw.endElement(); // entry type
     }
 
     // Create system-out and system-err elements
-    private static void createOutErrElements(
-            OutputStreamWriter outputStreamWriter, XMLWriter ppw, WrappedReportEntry report, OutputStream fw)
-            throws IOException {
-        EncodingOutputStream eos = new EncodingOutputStream(fw);
-        addOutputStreamElement(outputStreamWriter, eos, ppw, report.getStdout(), "system-out");
-        addOutputStreamElement(outputStreamWriter, eos, ppw, report.getStdErr(), "system-err");
+    private static void createOutErrElements(ReportXmlWriter xmlWriter, WrappedReportEntry report) throws IOException {
+        addOutputElement(xmlWriter, report.getStdout(), "system-out");
+        addOutputElement(xmlWriter, report.getStdErr(), "system-err");
     }
 
-    private static void addOutputStreamElement(
-            OutputStreamWriter outputStreamWriter,
-            EncodingOutputStream eos,
-            XMLWriter xmlWriter,
-            Utf8RecodingDeferredFileOutputStream utf8RecodingDeferredFileOutputStream,
-            String name)
-            throws IOException {
-        if (utf8RecodingDeferredFileOutputStream != null && utf8RecodingDeferredFileOutputStream.getByteCount() > 0) {
+    private static void addOutputElement(
+            ReportXmlWriter xmlWriter, Utf8RecodingDeferredFileOutputStream output, String name) throws IOException {
+        if (output != null && output.getByteCount() > 0) {
             xmlWriter.startElement(name);
-            xmlWriter.writeText(""); // Cheat sax to emit element
-            outputStreamWriter.flush();
-            eos.getUnderlying().write(ByteConstantsHolder.CDATA_START_BYTES); // emit cdata
-            utf8RecodingDeferredFileOutputStream.writeTo(eos);
-            utf8RecodingDeferredFileOutputStream.free();
-            eos.getUnderlying().write(ByteConstantsHolder.CDATA_END_BYTES);
-            eos.flush();
+            try (Reader text = output.openReader()) {
+                xmlWriter.writeCdata(text);
+            }
+            output.free();
             xmlWriter.endElement();
         }
     }
@@ -687,157 +655,72 @@ public class StatelessXmlReporter implements StatelessReportEventListener<Wrappe
 
             xmlWriter.addAttribute("name", key);
 
-            xmlWriter.addAttribute("value", extraEscapeAttribute(value));
+            xmlWriter.addAttribute("value", value);
 
             xmlWriter.endElement();
         }
         xmlWriter.endElement();
     }
 
-    /**
-     * Handle stuff that may pop up in java that is not legal in xml.
-     *
-     * @param message   the string
-     * @return the escaped string or returns itself if all characters are legal
-     */
-    private static String extraEscapeAttribute(String message) {
-        // Someday convert to xml 1.1 which handles everything but 0 inside string
-        return containsEscapesIllegalXml10(message) ? escapeXml(message, true) : message;
-    }
-
-    /**
-     * Writes escaped string or the message within CDATA if all characters are legal.
-     *
-     * @param message   the string
-     */
-    private static void extraEscapeElementValue(
-            String message, OutputStreamWriter outputStreamWriter, XMLWriter xmlWriter, OutputStream fw)
-            throws IOException {
-        // Someday convert to xml 1.1 which handles everything but 0 inside string
-        if (containsEscapesIllegalXml10(message)) {
-            xmlWriter.writeText(escapeXml(message, false));
-        } else {
-            EncodingOutputStream eos = new EncodingOutputStream(fw);
-            xmlWriter.writeText(""); // Cheat sax to emit element
-            outputStreamWriter.flush();
-            eos.getUnderlying().write(ByteConstantsHolder.CDATA_START_BYTES);
-            eos.write(message.getBytes(UTF_8));
-            eos.getUnderlying().write(ByteConstantsHolder.CDATA_END_BYTES);
-            eos.flush();
-        }
-    }
-
     // todo: SUREFIRE-1986
-    private static void addCommentElementTestCase(
-            String comment, OutputStreamWriter outputStreamWriter, XMLWriter xmlWriter, OutputStream fw)
-            throws IOException {
-        xmlWriter.writeText(""); // Cheat sax to emit element
-        outputStreamWriter.flush();
-        fw.write(XML_NL.getBytes(UTF_8));
-        fw.write(XML_INDENT.getBytes(UTF_8));
-        fw.write(XML_INDENT.getBytes(UTF_8));
-        fw.write(ByteConstantsHolder.COMMENT_START);
-        fw.write(comment.getBytes(UTF_8));
-        fw.write(ByteConstantsHolder.COMMENT_END);
-        fw.write(XML_NL.getBytes(UTF_8));
-        fw.write(XML_INDENT.getBytes(UTF_8));
-        fw.flush();
+    private static void addCommentElementTestCase(String comment, XMLWriter xmlWriter) {
+        xmlWriter.writeMarkup(XML_NL + XML_INDENT + XML_INDENT + "<!-- " + comment + " --> " + XML_NL + XML_INDENT);
     }
 
-    private static final class EncodingOutputStream extends FilterOutputStream {
-        private int c1;
+    /**
+     * Writes only what XML 1.0 allows. Some characters can't be in XML at all, not even escaped, so we write their
+     * number as plain text (SUREFIRE-456).
+     *
+     * @see <a href="https://www.w3.org/TR/xml/#charsets">Characters in XML 1.0</a>
+     */
+    private static final class ReportXmlWriter extends PrettyPrintXMLWriter {
+        private final Writer writer;
 
-        private int c2;
-
-        EncodingOutputStream(OutputStream out) {
-            super(out);
-        }
-
-        OutputStream getUnderlying() {
-            return out;
-        }
-
-        private boolean isCdataEndBlock(int c) {
-            return c1 == ']' && c2 == ']' && c == '>';
+        ReportXmlWriter(Writer writer) {
+            super(new PrintWriter(writer), XML_INDENT, XML_NL, UTF_8.name(), null);
+            this.writer = writer;
         }
 
         @Override
-        public void write(int b) throws IOException {
-            if (isCdataEndBlock(b)) {
-                out.write(ByteConstantsHolder.CDATA_ESCAPE_STRING_BYTES);
-            } else if (isIllegalEscape(b)) {
-                // uh-oh!  This character is illegal in XML 1.0!
-                // http://www.w3.org/TR/1998/REC-xml-19980210#charsets
-                // we're going to deliberately doubly-XML escape it...
-                // there's nothing better we can do! :-(
-                // SUREFIRE-456
-                out.write(ByteConstantsHolder.AMP_BYTES);
-                out.write(String.valueOf(b).getBytes(UTF_8));
-                out.write(';'); // & Will be encoded to amp inside xml encodingSHO
+        public void addAttribute(String key, String value) {
+            StringBuilder legalValue = new StringBuilder(value.length());
+            for (int i = 0; i < value.length(); i++) {
+                appendLegal(legalValue, value.charAt(i), "&#");
+            }
+            super.addAttribute(key, legalValue.toString());
+        }
+
+        /**
+         * Writes the text of an element part by part, the output of a test can be very long.
+         */
+        void writeCdata(Reader text) throws IOException {
+            writeMarkup("<![CDATA[");
+            char[] buffer = new char[8 * 1024];
+            StringBuilder part = new StringBuilder();
+            int closingBrackets = 0;
+            for (int length = text.read(buffer); length != -1; length = text.read(buffer)) {
+                part.setLength(0);
+                for (int i = 0; i < length; i++) {
+                    char c = buffer[i];
+                    if (c == '>' && closingBrackets > 1) {
+                        // "]]>" would end the section, so split it over two sections
+                        part.append("]]><![CDATA[");
+                    }
+                    appendLegal(part, c, "&amp#");
+                    closingBrackets = c == ']' ? closingBrackets + 1 : 0;
+                }
+                writer.append(part);
+            }
+            writer.write("]]>");
+        }
+
+        // half of a surrogate pair isn't legal either, but it gets encoded as a question mark
+        private static void appendLegal(StringBuilder text, char c, String numberPrefix) {
+            if (c < ' ' && c != '\n' && c != '\r' && c != '\t' || c > '\uFFFD') {
+                text.append(numberPrefix).append((int) c).append(';');
             } else {
-                out.write(b);
-            }
-            c1 = c2;
-            c2 = b;
-        }
-    }
-
-    private static boolean containsEscapesIllegalXml10(String message) {
-        int size = message.length();
-        for (int i = 0; i < size; i++) {
-            if (isIllegalEscape(message.charAt(i))) {
-                return true;
+                text.append(c);
             }
         }
-        return false;
-    }
-
-    private static boolean isIllegalEscape(char c) {
-        return isIllegalEscape((int) c);
-    }
-
-    private static boolean isIllegalEscape(int c) {
-        return c >= 0 && c < 32 && c != '\n' && c != '\r' && c != '\t';
-    }
-
-    /**
-     * Escape for XML 1.0.
-     *
-     * @param text      the string
-     * @param attribute true if the escaped value is inside an attribute
-     * @return the escaped string
-     */
-    private static String escapeXml(String text, boolean attribute) {
-        StringBuilder sb = new StringBuilder(text.length() * 2);
-        for (int i = 0; i < text.length(); i++) {
-            char c = text.charAt(i);
-            if (isIllegalEscape(c)) {
-                // uh-oh!  This character is illegal in XML 1.0!
-                // http://www.w3.org/TR/1998/REC-xml-19980210#charsets
-                // we're going to deliberately doubly-XML escape it...
-                // there's nothing better we can do! :-(
-                // SUREFIRE-456
-                sb.append(attribute ? "&#" : "&amp#")
-                        .append((int) c)
-                        .append(';'); // & Will be encoded to amp inside xml encodingSHO
-            } else {
-                sb.append(c);
-            }
-        }
-        return sb.toString();
-    }
-
-    private static final class ByteConstantsHolder {
-        private static final byte[] CDATA_START_BYTES = "<![CDATA[".getBytes(UTF_8);
-
-        private static final byte[] CDATA_END_BYTES = "]]>".getBytes(UTF_8);
-
-        private static final byte[] CDATA_ESCAPE_STRING_BYTES = "]]><![CDATA[>".getBytes(UTF_8);
-
-        private static final byte[] AMP_BYTES = "&amp#".getBytes(UTF_8);
-
-        private static final byte[] COMMENT_START = "<!-- ".getBytes(UTF_8);
-
-        private static final byte[] COMMENT_END = " --> ".getBytes(UTF_8);
     }
 }

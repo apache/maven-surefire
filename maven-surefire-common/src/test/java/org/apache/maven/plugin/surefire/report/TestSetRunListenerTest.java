@@ -18,8 +18,8 @@
  */
 package org.apache.maven.plugin.surefire.report;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.Reader;
 import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -34,9 +34,9 @@ import org.apache.maven.surefire.api.report.TestOutputReportEntry;
 import org.apache.maven.surefire.extensions.ConsoleOutputReportEventListener;
 import org.apache.maven.surefire.extensions.StatelessTestsetInfoConsoleReportEventListener;
 import org.apache.maven.surefire.extensions.StatelessTestsetInfoFileReportEventListener;
+import org.apache.maven.surefire.shared.io.IOUtils;
 import org.junit.jupiter.api.Test;
 
-import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.apache.maven.plugin.surefire.report.DefaultReporterFactory.getTestResultType;
 import static org.apache.maven.plugin.surefire.report.ReportEntryType.ERROR;
 import static org.apache.maven.plugin.surefire.report.ReportEntryType.FAILURE;
@@ -432,10 +432,8 @@ class TestSetRunListenerTest {
     }
 
     private static String read(Utf8RecodingDeferredFileOutputStream stream) {
-        try {
-            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-            stream.writeTo(bytes);
-            return new String(bytes.toByteArray(), UTF_8);
+        try (Reader reader = stream.openReader()) {
+            return IOUtils.toString(reader);
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
