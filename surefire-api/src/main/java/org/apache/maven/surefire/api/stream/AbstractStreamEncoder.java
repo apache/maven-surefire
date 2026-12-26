@@ -26,6 +26,7 @@ import java.nio.ByteBuffer;
 import java.nio.channels.WritableByteChannel;
 import java.nio.charset.Charset;
 import java.nio.charset.CharsetEncoder;
+import java.nio.charset.CodingErrorAction;
 
 import org.apache.maven.surefire.api.report.RunMode;
 import org.apache.maven.surefire.api.util.internal.WritableBufferedByteChannel;
@@ -116,7 +117,9 @@ public abstract class AbstractStreamEncoder<E extends Enum<E>> {
         result.put(INT_BINARY).put((byte) ':');
 
         int msgStart = ((Buffer) result).position();
-        encoder.encode(wrap(nonNullString), result, true);
+        encoder.onMalformedInput(CodingErrorAction.REPLACE)
+                .onUnmappableCharacter(CodingErrorAction.REPLACE)
+                .encode(wrap(nonNullString), result, true);
         int msgEnd = ((Buffer) result).position();
         int encodedMsgSize = msgEnd - msgStart;
         result.putInt(counterPosition, encodedMsgSize);
