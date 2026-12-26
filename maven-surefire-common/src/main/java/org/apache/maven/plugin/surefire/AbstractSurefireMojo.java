@@ -45,8 +45,9 @@ import java.util.SortedSet;
 import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
+import java.util.jar.JarFile;
+import java.util.jar.Manifest;
 import java.util.stream.Collectors;
-import java.util.zip.ZipFile;
 
 import org.apache.maven.artifact.Artifact;
 import org.apache.maven.artifact.DefaultArtifact;
@@ -126,6 +127,7 @@ import org.codehaus.plexus.languages.java.jpms.JavaModuleDescriptor;
 import org.codehaus.plexus.languages.java.jpms.LocationManager;
 import org.codehaus.plexus.languages.java.jpms.ResolvePathRequest;
 import org.codehaus.plexus.languages.java.jpms.ResolvePathResult;
+import org.codehaus.plexus.languages.java.version.JavaVersion;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -1677,15 +1679,18 @@ public abstract class AbstractSurefireMojo extends AbstractMojo implements Suref
     }
 
     private ResolvePathResultWrapper findModuleDescriptor(File jdkHome, File buildPath, boolean isMainDescriptor) {
-        boolean isJpmsModule =
-                buildPath.isDirectory() ? new File(buildPath, "module-info.class").exists() : isModule(buildPath);
+        JavaVersion javaVersion = getJavaVersion(jdkHome);
+        boolean isJpmsModule = buildPath.isDirectory()
+                ? new File(buildPath, "module-info.class").exists()
+                : isModule(buildPath, javaVersion);
 
         if (!isJpmsModule) {
             return new ResolvePathResultWrapper(null, isMainDescriptor);
         }
 
         try {
-            ResolvePathRequest<?> request = ResolvePathRequest.ofFile(buildPath).setJdkHome(jdkHome);
+            ResolvePathRequest<?> request =
+                    ResolvePathRequest.ofFile(buildPath).setJdkHome(jdkHome).setTargetRelease(javaVersion);
             ResolvePathResult result = getLocationManager().resolvePath(request);
             boolean isEmpty = result.getModuleNameSource() == null;
             return new ResolvePathResultWrapper(isEmpty ? null : result, isMainDescriptor);
@@ -1694,9 +1699,34 @@ public abstract class AbstractSurefireMojo extends AbstractMojo implements Suref
         }
     }
 
-    private static boolean isModule(File jar) {
-        try (ZipFile zip = new ZipFile(jar)) {
-            return zip.getEntry("module-info.class") != null;
+    /**
+     * Returns the Java version of the JDK running the tests, or the version of the Maven JVM if it is unknown.
+     */
+    private static JavaVersion getJavaVersion(File jdkHome) {
+        BigDecimal version = jdkHome == null ? null : toJdkVersionFromReleaseFile(jdkHome);
+        return version == null ? JavaVersion.JAVA_SPECIFICATION_VERSION : JavaVersion.parse(version.toPlainString());
+    }
+
+    /**
+     * A jar is a module if it has a module descriptor at its root or, for a multi-release jar, in a versioned
+     * directory visible to the given Java version.
+     */
+    private static boolean isModule(File jar, JavaVersion javaVersion) {
+        try (JarFile jarFile = new JarFile(jar)) {
+            if (jarFile.getEntry("module-info.class") != null) {
+                return true;
+            }
+            Manifest manifest = jarFile.getManifest();
+            if (manifest == null
+                    || !"true".equalsIgnoreCase(manifest.getMainAttributes().getValue("Multi-Release"))) {
+                return false;
+            }
+            for (int version = javaVersion.getMajorVersion(); version >= 9; version--) {
+                if (jarFile.getEntry("META-INF/versions/" + version + "/module-info.class") != null) {
+                    return true;
+                }
+            }
+            return false;
         } catch (IOException e) {
             return false;
         }
