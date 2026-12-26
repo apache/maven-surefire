@@ -2490,15 +2490,21 @@ public abstract class AbstractSurefireMojo extends AbstractMojo implements Suref
         if (isSpecificTestSpecified()) {
             addAll(includes, split(getEffectiveTest(), ","));
         } else {
-            if (asScanList) {
-                if (getIncludes() != null) {
-                    includes.addAll(getIncludes());
-                }
-                checkMethodFilterInIncludes(includes);
+            List<String> configured = getIncludes();
+            if (asScanList && configured != null) {
+                checkMethodFilterInIncludes(configured);
+                includes.addAll(configured);
             }
 
             if (getIncludesFile() != null) {
-                includes.addAll(readListFromFile(getIncludesFile()));
+                List<String> fromFile = readListFromFile(getIncludesFile());
+                if (!asScanList
+                        && configured != null
+                        && !configured.isEmpty()
+                        && !new TestListResolver(fromFile).getIncludedPatterns().isEmpty()) {
+                    includes.addAll(configured);
+                }
+                includes.addAll(fromFile);
             }
 
             if (asScanList && includes.isEmpty()) {

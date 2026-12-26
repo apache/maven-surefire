@@ -39,6 +39,18 @@ public class Surefire1964IT extends SurefireJUnit4IntegrationTestCase {
     }
 
     @Test
+    public void shouldRunExplicitlyIncludedClassAlongsideMethodsFromFile() throws Exception {
+        unpack("surefire-1964")
+                .sysProp("surefire.includes", "pkg.ExcludedTest")
+                .executeTest()
+                .verifyErrorFree(2)
+                .assertThatLogLine(containsString("executed testXYZ"), is(1))
+                .assertThatLogLine(containsString("executed testABC"), is(0))
+                .getSurefireReportsXmlFile("TEST-pkg.ExcludedTest.xml")
+                .assertContainsText("name=\"dontRun\"");
+    }
+
+    @Test
     public void shouldFilterTestsInPluginProcess() throws Exception {
         unpack("surefire-1964")
                 .forkCount(0)
