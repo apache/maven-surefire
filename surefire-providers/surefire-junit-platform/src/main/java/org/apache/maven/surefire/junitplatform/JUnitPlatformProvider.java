@@ -72,6 +72,7 @@ import org.junit.platform.launcher.PostDiscoveryFilter;
 import org.junit.platform.launcher.TagFilter;
 import org.junit.platform.launcher.TestExecutionListener;
 import org.junit.platform.launcher.TestIdentifier;
+import org.junit.platform.launcher.TestPlan;
 import org.junit.platform.launcher.core.LauncherDiscoveryRequestBuilder;
 
 import static java.util.Arrays.stream;
@@ -316,17 +317,25 @@ public class JUnitPlatformProvider extends AbstractProvider {
         testExecutionListeners.addAll(createTestExecutionListeners());
 
         if (testsToRun.allowEagerReading() && !runsOneClassAtATime()) {
-            List<DiscoverySelector> selectors = new ArrayList<>();
-            testsToRun.iterator().forEachRemaining(c -> selectors.add(selectClass(c.getName())));
-
-            LauncherDiscoveryRequestBuilder builder = newRequest().selectors(selectors);
-            launcher.execute(builder.build(), testExecutionListeners.toArray(new TestExecutionListener[0]));
+            launcher.execute(
+                    discover(launcher, testsToRun), testExecutionListeners.toArray(new TestExecutionListener[0]));
         } else {
-            testsToRun.iterator().forEachRemaining(c -> {
-                LauncherDiscoveryRequestBuilder builder = newRequest().selectors(selectClass(c.getName()));
-                launcher.execute(builder.build(), testExecutionListeners.toArray(new TestExecutionListener[0]));
-            });
+            testsToRun
+                    .iterator()
+                    .forEachRemaining(c -> launcher.execute(
+                            discover(launcher, Collections.singleton(c)),
+                            testExecutionListeners.toArray(new TestExecutionListener[0])));
         }
+    }
+
+    /**
+     * Discovers the tests before running them, instead of passing the request to {@code execute}. The request keeps
+     * the test classes in memory, so it must not be reachable while the tests run.
+     */
+    private TestPlan discover(LauncherAdapter launcher, Iterable<Class<?>> testClasses) {
+        List<DiscoverySelector> selectors = new ArrayList<>();
+        testClasses.forEach(c -> selectors.add(selectClass(c.getName())));
+        return launcher.discover(newRequest().selectors(selectors).build());
     }
 
     /**

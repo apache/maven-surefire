@@ -19,6 +19,7 @@
 package org.apache.maven.surefire.junitplatform;
 
 import java.io.PrintStream;
+import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -28,6 +29,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.UnaryOperator;
 import java.util.regex.Pattern;
 
@@ -66,6 +68,7 @@ import org.junit.platform.engine.discovery.UniqueIdSelector;
 import org.junit.platform.engine.support.descriptor.AbstractTestDescriptor;
 import org.junit.platform.engine.support.descriptor.ClassSource;
 import org.junit.platform.launcher.EngineFilter;
+import org.junit.platform.launcher.LauncherDiscoveryListener;
 import org.junit.platform.launcher.LauncherDiscoveryRequest;
 import org.junit.platform.launcher.LauncherSession;
 import org.junit.platform.launcher.LauncherSessionListener;
@@ -1602,6 +1605,34 @@ public class JUnitPlatformProviderTest {
 
         assertThat(createdSessions).hasSize(1);
         verify(createdSessions.get(0)).close();
+    }
+
+    @Test
+    public void doesNotKeepDiscoveryRequestWhileTestsRun() throws Exception {
+        AtomicReference<WeakReference<LauncherDiscoveryRequest>> request = new AtomicReference<>();
+        List<Boolean> requestReachable = new ArrayList<>();
+        LauncherDiscoveryListener discoveryListener = new LauncherDiscoveryListener() {
+            @Override
+            public void launcherDiscoveryStarted(LauncherDiscoveryRequest startedRequest) {
+                request.set(new WeakReference<>(startedRequest));
+            }
+        };
+        TestExecutionListener executionListener = new TestExecutionListener() {
+            @Override
+            public void executionStarted(TestIdentifier testIdentifier) {
+                if (testIdentifier.isTest()) {
+                    System.gc();
+                    requestReachable.add(request.get().get() != null);
+                }
+            }
+        };
+        LauncherSessionFactory launcherSessionFactory = launcherSessionConfig(config ->
+                config.addLauncherDiscoveryListeners(discoveryListener).addTestExecutionListeners(executionListener));
+        JUnitPlatformProvider provider = new JUnitPlatformProvider(providerParametersMock(), launcherSessionFactory);
+
+        invokeProvider(provider, newTestsToRun(Sub1Tests.class, Sub2Tests.class));
+
+        assertThat(requestReachable).isNotEmpty().containsOnly(false);
     }
 
     private static ProviderParameters providerParametersMock(Class<?>... testClasses) {
