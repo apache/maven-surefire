@@ -118,6 +118,18 @@ public class JUnitPlatformProviderGroupsTest {
     }
 
     @Test
+    public void groupsMatchJUnit4CategoriesByWholeName() {
+        String name = SlowTests.class.getName();
+        assertTrue(isIncluded(provider(true, name, null), vintageTest("slow")));
+        assertTrue(isIncluded(provider(true, "JUnitPlatformProviderGroupsTest$SlowTests", null), vintageTest("slow")));
+
+        // the same class name in a package whose name ends the same way is another category
+        String inShorterPackage = name.substring(name.indexOf('.') + 1);
+        assertFalse(isIncluded(provider(true, inShorterPackage, null), vintageTest("slow")));
+        assertTrue(isIncluded(provider(true, null, inShorterPackage), vintageTest("slow")));
+    }
+
+    @Test
     public void groupsDoNotMatchJUnit4ParentCategories() {
         assertFalse(isIncluded(provider(true, SlowerTests.class.getName(), null), vintageTest("slow")));
         assertTrue(isIncluded(provider(true, null, SlowerTests.class.getName()), vintageTest("slow")));

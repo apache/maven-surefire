@@ -702,7 +702,11 @@ public class JUnitPlatformProvider extends AbstractProvider {
         for (Class<?> type : ClassUtils.hierarchy(category, ClassUtils.Interfaces.INCLUDE)) {
             // not getSimpleName(), it loads the class around the type and fails if that one can't be loaded
             String name = type.getName();
-            if (categories.stream().anyMatch(c -> name.equals(c) || name.endsWith("." + c) || name.endsWith("$" + c))) {
+            String nameWithoutPackage = name.substring(name.lastIndexOf('.') + 1);
+            String simpleName = nameWithoutPackage.substring(nameWithoutPackage.lastIndexOf('$') + 1);
+            if (categories.contains(name)
+                    || categories.contains(nameWithoutPackage)
+                    || categories.contains(simpleName)) {
                 return true;
             }
         }
