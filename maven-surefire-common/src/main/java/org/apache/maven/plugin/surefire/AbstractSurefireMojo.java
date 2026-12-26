@@ -2122,12 +2122,14 @@ public abstract class AbstractSurefireMojo extends AbstractMojo implements Suref
         try {
             if (isForking && canExecuteProviderWithModularPath(platform, resolvedJavaModularity)) {
                 File jdkHome = platform.getJdkExecAttributesForTests().getJdkHome();
+                BigDecimal javaVersion = platform.getJdkExecAttributesForTests().getJavaVersion();
                 return newStartupConfigWithModularPath(
                         classLoaderConfiguration,
                         provider,
                         resolvedJavaModularity,
                         scanResult,
                         jdkHome.getAbsolutePath(),
+                        javaVersion,
                         testClasspathWrapper);
             } else {
                 return newStartupConfigWithClasspath(classLoaderConfiguration, provider, testClasspathWrapper);
@@ -2228,6 +2230,7 @@ public abstract class AbstractSurefireMojo extends AbstractMojo implements Suref
             @Nonnull ResolvePathResultWrapper moduleDescriptor,
             @Nonnull DefaultScanResult scanResult,
             @Nonnull String javaHome,
+            BigDecimal javaVersion,
             @Nonnull TestClassPath testClasspathWrapper)
             throws MojoExecutionException, IOException {
         boolean isMainDescriptor = moduleDescriptor.isMainModuleDescriptor();
@@ -2251,7 +2254,13 @@ public abstract class AbstractSurefireMojo extends AbstractMojo implements Suref
             }
 
             layout = ModulePathJpmsArguments.forMainModule(
-                    getLocationManager(), testClasspath, javaModuleDescriptor, javaHome, packages, getConsoleLogger());
+                    getLocationManager(),
+                    testClasspath,
+                    javaModuleDescriptor,
+                    javaHome,
+                    javaVersion,
+                    packages,
+                    getConsoleLogger());
         } else {
             layout = ModulePathJpmsArguments.forTestModule(testClasspath);
         }
@@ -2809,7 +2818,7 @@ public abstract class AbstractSurefireMojo extends AbstractMojo implements Suref
             }
             BigDecimal version = jdkHome == null ? null : toJdkVersionFromReleaseFile(jdkHome);
             boolean javaVersion9 = version == null ? isJava9AtLeast(pathToJava.getPath()) : isJava9AtLeast(version);
-            return new JdkAttributes(pathToJava, jdkHome, javaVersion9);
+            return new JdkAttributes(pathToJava, jdkHome, javaVersion9, version);
         }
 
         if (toolchain != null) {
@@ -2836,10 +2845,9 @@ public abstract class AbstractSurefireMojo extends AbstractMojo implements Suref
                     javaVersion9 = isJava9AtLeast(jvmToUse);
                 }
 
-                return new JdkAttributes(
-                        new File(jvmToUse),
-                        jdkHome == null ? toJdkHomeFromJvmExec(jvmToUse) : new File(jdkHome),
-                        javaVersion9);
+                File javaHome = jdkHome == null ? toJdkHomeFromJvmExec(jvmToUse) : new File(jdkHome);
+                BigDecimal version = javaHome == null ? null : toJdkVersionFromReleaseFile(javaHome);
+                return new JdkAttributes(new File(jvmToUse), javaHome, javaVersion9, version);
             }
         }
 
