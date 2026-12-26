@@ -700,17 +700,20 @@ public class JUnitPlatformProvider extends AbstractProvider {
      */
     private static boolean isInCategories(Class<?> category, List<String> categories) {
         for (Class<?> type : ClassUtils.hierarchy(category, ClassUtils.Interfaces.INCLUDE)) {
-            // not getSimpleName(), it loads the class around the type and fails if that one can't be loaded
-            String name = type.getName();
-            String nameWithoutPackage = name.substring(name.lastIndexOf('.') + 1);
-            String simpleName = nameWithoutPackage.substring(nameWithoutPackage.lastIndexOf('$') + 1);
-            if (categories.contains(name)
-                    || categories.contains(nameWithoutPackage)
-                    || categories.contains(simpleName)) {
+            if (categories.contains(type.getName()) || categories.contains(simpleNameOf(type))) {
                 return true;
             }
         }
         return false;
+    }
+
+    private static String simpleNameOf(Class<?> type) {
+        try {
+            return type.getSimpleName();
+        } catch (LinkageError e) {
+            // Java looks at the class around it, which can't always be loaded, so use what comes after the last $
+            return type.getName().substring(type.getName().lastIndexOf('$') + 1);
+        }
     }
 
     private Optional<Class<?>> getCategoryClass() {

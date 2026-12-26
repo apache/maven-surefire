@@ -119,11 +119,11 @@ public class JUnitPlatformProviderGroupsTest {
 
     @Test
     public void groupsMatchJUnit4CategoriesByWholeName() {
-        String name = SlowTests.class.getName();
-        assertTrue(isIncluded(provider(true, name, null), vintageTest("slow")));
-        assertTrue(isIncluded(provider(true, "JUnitPlatformProviderGroupsTest$SlowTests", null), vintageTest("slow")));
+        assertTrue(isIncluded(provider(true, "Slow$Tests", null), vintageTest("dollar")));
+        assertFalse(isIncluded(provider(true, "Tests", null), vintageTest("dollar")));
 
         // the same class name in a package whose name ends the same way is another category
+        String name = SlowTests.class.getName();
         String inShorterPackage = name.substring(name.indexOf('.') + 1);
         assertFalse(isIncluded(provider(true, inShorterPackage, null), vintageTest("slow")));
         assertTrue(isIncluded(provider(true, null, inShorterPackage), vintageTest("slow")));
@@ -353,7 +353,13 @@ public class JUnitPlatformProviderGroupsTest {
         }
     }
 
+    @SuppressWarnings("checkstyle:typename")
+    interface Slow$Tests {}
+
     static class CategorizedTestClass {
+        @Category(Slow$Tests.class)
+        public void dollar() {}
+
         @Category(MarkedTests.class)
         public void marked() {}
 
