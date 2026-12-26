@@ -94,6 +94,20 @@ class LastFailedTestsResolverTest {
     }
 
     @Test
+    void picksFailuresAndErrorsWithoutType() throws IOException {
+        // Surefire leaves the type out when a test fails without an exception
+        report(
+                "pkg.FooTest",
+                testCase("pkg.FooTest", "a", "<failure/>"),
+                testCase("pkg.FooTest", "b", "<error/>"),
+                passed("pkg.FooTest", "c"));
+
+        LastFailedTests result = resolve(singletonList("pkg.FooTest"), NO_FILTER);
+
+        assertThat(result.getTests()).isEqualTo("pkg.FooTest#a+b");
+    }
+
+    @Test
     void leavesOutFlakyAndSkippedTests() throws IOException {
         report("pkg.FooTest", flaky("pkg.FooTest", "a"), skipped("pkg.FooTest", "b"), passed("pkg.FooTest", "c"));
 

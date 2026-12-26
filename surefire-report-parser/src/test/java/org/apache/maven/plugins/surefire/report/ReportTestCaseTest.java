@@ -22,6 +22,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * @author Jontri
@@ -55,6 +56,27 @@ class ReportTestCaseTest {
 
         assertEquals("messageVal", tCase.getFailureMessage());
         assertEquals("typeVal", tCase.getFailureType());
+    }
+
+    @Test
+    void failureWithoutTypeIsStillAFailure() {
+        tCase.setFailure("messageVal", null);
+
+        assertTrue(tCase.hasFailure());
+    }
+
+    @Test
+    void errorWithoutTypeIsStillAnError() {
+        tCase.setError(null, null);
+
+        assertTrue(tCase.hasError());
+    }
+
+    @Test
+    void skippedWithoutMessageIsStillSkipped() {
+        tCase.setSkipped(null);
+
+        assertTrue(tCase.hasSkipped());
     }
 
     @Test

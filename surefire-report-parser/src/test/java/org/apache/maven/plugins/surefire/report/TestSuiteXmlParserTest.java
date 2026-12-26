@@ -879,6 +879,20 @@ class TestSuiteXmlParserTest {
     }
 
     @Test
+    void testSkippedWithEmptyMessageIsNotSuccessful() throws Exception {
+        String xml = "<testsuite name='pkg.FooTest' time='0'><testcase name='a' classname='pkg.FooTest'>"
+                + "<skipped message=''/></testcase></testsuite>";
+
+        TestSuiteXmlParser parser = new TestSuiteXmlParser(consoleLogger);
+        List<ReportTestSuite> suites =
+                parser.parse(new InputStreamReader(new ByteArrayInputStream(xml.getBytes(UTF_8)), UTF_8));
+
+        ReportTestCase testCase = suites.get(0).getTestCases().get(0);
+        assertTrue(testCase.hasSkipped());
+        assertFalse(testCase.isSuccessful());
+    }
+
+    @Test
     void testParsesValidReportWithSchemaLocationAndCharacterReferences() throws Exception {
         String xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
                 + "<testsuite xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" "
