@@ -42,7 +42,9 @@ TestNG reports skipped methods however JUnit reports skipped classes. Preferably
 
 # Limitations
 
-Although this feature works in forking modes as well, the functionality cannot be fully guaranteed (real first failure) in concurrent mode due to race conditions. The parameter `reuseForks` should be always set to `true` (which is default value), otherwise this feature won't work properly in most cases.
+Although this feature works in forking modes as well, the functionality cannot be fully guaranteed (real first failure) in concurrent mode due to race conditions. Stopping the tests in a JVM that is already running needs JUnit Platform 6.0.0 or newer.
+
+With `reuseForks=false` no new JVM is started once the limit is reached. Each of the remaining test classes is reported as one skipped test.
 
 # Other features
 

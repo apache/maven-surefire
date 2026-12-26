@@ -198,12 +198,13 @@ public final class TestLessInputStream extends DefaultCommandReader {
         }
 
         /**
-         * Cached commands are sent to all alive or future alive forks. These are termination commands which are not
-         * reversible and therefore only {@link NotifiableTestStream#shutdown(Shutdown)} and
-         * {@link NotifiableTestStream#skipSinceNextTest()} are supported.
+         * Cached commands are sent once to all alive forks, a fork started later does not get them. These are
+         * termination commands which are not reversible and therefore only
+         * {@link NotifiableTestStream#shutdown(Shutdown)} and {@link NotifiableTestStream#skipSinceNextTest()} are
+         * supported.
          * Another methods throw {@link UnsupportedOperationException}.
          *
-         * @return commands which are cached for currently alive or future forks
+         * @return commands which are cached for currently alive forks
          */
         public NotifiableTestStream getCachableCommands() {
             return cachableCommands;

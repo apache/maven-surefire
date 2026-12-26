@@ -30,10 +30,6 @@ public class FailFastTestNgIT extends AbstractFailFastIT {
 
     @SuppressWarnings("checkstyle:linelength")
     static Iterable<Object[]> data() {
-        /**
-         * reuseForks=false is not used because of race conditions and unpredictable commands received by
-         * MasterProcessReader, this feature has significant limitation.
-         */
         ArrayList<Object[]> args = new ArrayList<>();
         //                        description
         //                                             profile
@@ -53,6 +49,7 @@ public class FailFastTestNgIT extends AbstractFailFastIT {
         args.add(new Object[] {"testng-twoForks-ff2", null, props(2, 2, true), 5, 0, 2, 2, true});
         args.add(new Object[] {"testng-oneFork-ff3", null, props(1, 3, true), 5, 0, 2, 0, true});
         args.add(new Object[] {"testng-twoForks-ff3", null, props(2, 3, true), 5, 0, 2, 0, true});
+        args.add(new Object[] {"testng-newForks-ff1", null, props(1, 1, false), 5, 0, 1, 4, true});
 
         return args;
     }
