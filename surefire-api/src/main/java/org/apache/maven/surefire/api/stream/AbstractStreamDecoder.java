@@ -32,6 +32,7 @@ import java.nio.charset.CharsetDecoder;
 import java.nio.charset.CoderResult;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 import org.apache.maven.plugin.surefire.log.api.ConsoleLogger;
@@ -608,7 +609,7 @@ public abstract class AbstractStreamDecoder<M, MT extends Enum<MT>, ST extends E
         }
 
         private boolean isJvmError(String line) {
-            String lineLower = line.toLowerCase();
+            String lineLower = line.toLowerCase(Locale.ROOT);
             for (String errorPattern : JVM_ERROR_PATTERNS) {
                 if (lineLower.contains(errorPattern)) {
                     return true;
