@@ -700,7 +700,9 @@ public class JUnitPlatformProvider extends AbstractProvider {
      */
     private static boolean isInCategories(Class<?> category, List<String> categories) {
         for (Class<?> type : ClassUtils.hierarchy(category, ClassUtils.Interfaces.INCLUDE)) {
-            if (categories.contains(type.getName()) || categories.contains(type.getSimpleName())) {
+            // not getSimpleName(), it loads the class around the type and fails if that one can't be loaded
+            String name = type.getName();
+            if (categories.stream().anyMatch(c -> name.equals(c) || name.endsWith("." + c) || name.endsWith("$" + c))) {
                 return true;
             }
         }

@@ -18,6 +18,8 @@
  */
 package org.apache.maven.surefire.junitplatform;
 
+import java.net.URL;
+import java.net.URLClassLoader;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
@@ -119,6 +121,20 @@ public class JUnitPlatformProviderGroupsTest {
     public void groupsDoNotMatchJUnit4ParentCategories() {
         assertFalse(isIncluded(provider(true, SlowerTests.class.getName(), null), vintageTest("slow")));
         assertTrue(isIncluded(provider(true, null, SlowerTests.class.getName()), vintageTest("slow")));
+    }
+
+    @Test
+    public void groupsMatchJUnit4CategoriesNextToAMissingClass() throws Exception {
+        // the class around the Marker category extends a class which isn't on the classpath
+        ClassLoader original = Thread.currentThread().getContextClassLoader();
+        try (URLClassLoader withoutMissingClass = new WithoutMissingClass(original)) {
+            Thread.currentThread().setContextClassLoader(withoutMissingClass);
+
+            assertTrue(isIncluded(provider(true, "Marker", null), vintageTest("marked")));
+            assertTrue(isIncluded(provider(true, null, "SlowTests"), vintageTest("marked")));
+        } finally {
+            Thread.currentThread().setContextClassLoader(original);
+        }
     }
 
     @Test
@@ -287,7 +303,48 @@ public class JUnitPlatformProviderGroupsTest {
 
     static class SlowestTests extends SlowerTests {}
 
+    static class MissingClass {}
+
+    static class MarkerHolder extends MissingClass {
+        interface Marker {}
+    }
+
+    interface MarkedTests extends MarkerHolder.Marker {}
+
+    /**
+     * Loads this test and its nested classes again, but can't find {@link MissingClass}.
+     */
+    private static class WithoutMissingClass extends URLClassLoader {
+        private static final String TEST_CLASS = JUnitPlatformProviderGroupsTest.class.getName();
+
+        WithoutMissingClass(ClassLoader parent) {
+            super(
+                    new URL[] {
+                        JUnitPlatformProviderGroupsTest.class
+                                .getProtectionDomain()
+                                .getCodeSource()
+                                .getLocation()
+                    },
+                    parent);
+        }
+
+        @Override
+        protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+            if (name.equals(TEST_CLASS + "$MissingClass")) {
+                throw new ClassNotFoundException(name);
+            }
+            if (!name.startsWith(TEST_CLASS)) {
+                return super.loadClass(name, resolve);
+            }
+            Class<?> loaded = findLoadedClass(name);
+            return loaded == null ? findClass(name) : loaded;
+        }
+    }
+
     static class CategorizedTestClass {
+        @Category(MarkedTests.class)
+        public void marked() {}
+
         @Category(SlowTests.class)
         public void slow() {}
 
