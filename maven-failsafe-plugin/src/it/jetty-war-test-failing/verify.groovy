@@ -16,19 +16,19 @@
  * specific language governing permissions and limitations
  * under the License.
  */
- 
-import java.io.*;
-import java.util.*;
+
+import java.io.*
+import java.util.*
 
 try {
-    File file = new File(basedir, "target/failsafe-reports/failsafe-summary.xml");
+    File file = new File(basedir, "target/failsafe-reports/failsafe-summary.xml")
     if (!file.exists() || file.isDirectory()) {
-        System.err.println("Could not find failsafe summary: " + file);
-        return false;
+        System.err.println("Could not find failsafe summary: " + file)
+        return false
     }
 } catch (Throwable t) {
-    t.printStackTrace();
-    return false;
+    t.printStackTrace()
+    return false
 }
 
-return true;
+return true
