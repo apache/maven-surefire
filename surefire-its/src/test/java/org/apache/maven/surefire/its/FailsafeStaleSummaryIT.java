@@ -20,7 +20,10 @@ package org.apache.maven.surefire.its;
 
 import org.apache.maven.surefire.its.fixture.SurefireJUnit4IntegrationTestCase;
 import org.apache.maven.surefire.its.fixture.SurefireLauncher;
+import org.apache.maven.surefire.its.fixture.TestFile;
 import org.junit.jupiter.api.Test;
+
+import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * Builds a project twice without {@code clean}. The second build must not pick up a failsafe summary the first one
@@ -49,7 +52,10 @@ public class FailsafeStaleSummaryIT extends SurefireJUnit4IntegrationTestCase {
     @Test
     public void noTestsSelected() {
         SurefireLauncher launcher = unpack("/failsafe-stale-summary");
-        failBarIT(launcher);
+        TestFile oldSummary = failBarIT(launcher);
+        // its date must not matter, the clock of a long running Maven can be late
+        assertThat(oldSummary.getFile().setLastModified(System.currentTimeMillis() + 60_000L))
+                .isTrue();
 
         launcher.reset();
         launcher.setLogFileName("log-no-tests.txt")
@@ -91,8 +97,8 @@ public class FailsafeStaleSummaryIT extends SurefireJUnit4IntegrationTestCase {
                 .assertContainsText("<failures>1</failures>");
     }
 
-    private static void failBarIT(SurefireLauncher launcher) {
-        launcher.setLogFileName("log-first.txt")
+    private static TestFile failBarIT(SurefireLauncher launcher) {
+        return launcher.setLogFileName("log-first.txt")
                 .addGoal("-DfailIt=true")
                 .addGoal("-Dmaven.test.failure.ignore=true")
                 .executeVerify()
