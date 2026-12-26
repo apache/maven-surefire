@@ -20,6 +20,7 @@ package org.apache.maven.surefire.api.suite;
 
 import org.junit.jupiter.api.Test;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -40,5 +41,14 @@ public class RunResultTest {
         RunResult resultOne = new RunResult(10, 1, 3, 2);
         RunResult resultTwo = new RunResult(20, 0, 0, 0);
         assertFalse(resultOne.aggregate(resultTwo).isErrorFree());
+    }
+
+    @SuppressWarnings("checkstyle:magicnumber")
+    @Test
+    public void testFlakesArePreservedOnTimeoutAndFailure() {
+        RunResult result = new RunResult(5, 0, 1, 2, 3);
+
+        assertEquals(3, RunResult.timeout(result).getFlakes());
+        assertEquals(3, RunResult.failure(result, new Exception("boom")).getFlakes());
     }
 }
