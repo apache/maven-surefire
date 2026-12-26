@@ -21,7 +21,6 @@ package org.apache.maven.plugin.failsafe;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
-import java.util.Date;
 import java.util.List;
 
 import org.apache.maven.plugin.MojoExecutionException;
@@ -34,6 +33,7 @@ import org.apache.maven.plugins.annotations.Parameter;
 import org.apache.maven.plugins.annotations.ResolutionScope;
 import org.apache.maven.surefire.api.suite.RunResult;
 import org.apache.maven.surefire.extensions.ForkNodeFactory;
+import org.eclipse.aether.SessionData;
 
 import static org.apache.maven.plugin.failsafe.util.FailsafeSummaryXmlUtils.writeSummary;
 
@@ -639,9 +639,13 @@ public class IntegrationTestMojo extends AbstractSurefireMojo {
             // write to a file in this build replaces what the previous build left there.
             String inProgressKey = FAILSAFE_IN_PROGRESS_CONTEXT_KEY + ":" + toAbsoluteCanonical(summaryFile);
             boolean inProgress = getPluginContext().containsKey(inProgressKey);
+            // Modules sharing a file have separate plugin contexts, so the session records what this build wrote.
+            // The file date can't tell: Maven's clock can be behind the real one.
+            SessionData sessionData = getSession().getRepositorySession().getData();
             if (!summary.isNoTestsRun()) {
+                sessionData.set(inProgressKey, inProgressKey);
                 writeSummary(summary, summaryFile, inProgress);
-            } else if (!inProgress && isFromAnEarlierBuild(summaryFile)) {
+            } else if (sessionData.get(inProgressKey) == null) {
                 // nothing ran: drop the previous build's summary, but don't create an empty one (SUREFIRE-2124)
                 Files.deleteIfExists(summaryFile.toPath());
             }
@@ -649,13 +653,6 @@ public class IntegrationTestMojo extends AbstractSurefireMojo {
         } catch (Exception e) {
             throw new MojoExecutionException(e.getMessage(), e);
         }
-    }
-
-    // Another module can share the summary file and has its own plugin context, so check the file date too.
-    private boolean isFromAnEarlierBuild(File summaryFile) {
-        Date buildStart =
-                getSession() == null ? null : getSession().getRequest().getStartTime();
-        return buildStart == null || summaryFile.lastModified() < buildStart.getTime();
     }
 
     private boolean isJarArtifact(File artifactFile) {
