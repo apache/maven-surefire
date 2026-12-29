@@ -21,6 +21,7 @@ package org.apache.maven.surefire.api.util.internal;
 import java.util.AbstractMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 import static java.util.Collections.unmodifiableSet;
@@ -93,24 +94,18 @@ public final class ImmutableMap<K, V> extends AbstractMap<K, V> {
                 return true;
             }
 
-            if (o == null || getClass() != o.getClass()) {
+            if (!(o instanceof Entry<?, ?>)) {
                 return false;
             }
 
-            Node<?, ?> node = (Node<?, ?>) o;
+            Entry<?, ?> entry = (Entry<?, ?>) o;
 
-            return getKey() != null
-                    ? getKey().equals(node.getKey())
-                    : node.getKey() == null && getValue() != null
-                            ? getValue().equals(node.getValue())
-                            : node.getValue() == null;
+            return Objects.equals(getKey(), entry.getKey()) && Objects.equals(getValue(), entry.getValue());
         }
 
         @Override
         public int hashCode() {
-            int result = getKey() != null ? getKey().hashCode() : 0;
-            result = 31 * result + (getValue() != null ? getValue().hashCode() : 0);
-            return result;
+            return Objects.hashCode(getKey()) ^ Objects.hashCode(getValue());
         }
     }
 }
