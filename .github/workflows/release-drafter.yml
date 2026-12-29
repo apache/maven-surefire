@@ -25,3 +25,6 @@ on:
 jobs:
    update_release_draft:
       uses: apache/maven-gh-actions-shared/.github/workflows/release-drafter.yml@v5
+      with:
+        # no release from this branch yet - remove after 4.0.0-beta-1 is released
+        last-release-tag: surefire-3.7.0
