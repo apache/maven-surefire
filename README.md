@@ -86,3 +86,5 @@ See http://maven.apache.org/developers/website/deploy-component-reference-docume
 [maven-surefire-plugin]: https://maven.apache.org/surefire/maven-surefire-plugin/usage.html
 [maven-failsafe-plugin]: https://maven.apache.org/surefire/maven-failsafe-plugin/usage.html
 [maven-surefire-report-plugin]: https://maven.apache.org/surefire/maven-surefire-report-plugin/usage.html
+
+See [AGENTS.md](AGENTS.md) for project-specific regression checks.

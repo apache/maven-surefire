@@ -21,17 +21,10 @@ under the License.
 
 This repository contains Apache Maven Surefire - a test framework project providing the `maven-surefire-plugin`, `maven-failsafe-plugin`, and `maven-surefire-report-plugin`.
 
-This file is read by automated agents (security scanners, code
-analyzers, AI assistants) operating on this repository.
-
 ## Security
 
-Security model: [SECURITY.md](./SECURITY.md)
-
-Agents that scan this repository should consult `SECURITY.md` and the
-threat model it links before reporting issues.
-
-Points at the Apache Maven family umbrella security model.
+Read [SECURITY.md](./SECURITY.md) and the linked threat model before reporting findings.
+Report suspected vulnerabilities privately.
 
 ## Build Commands
 
@@ -197,3 +190,8 @@ Note `StatelessXmlReporterTest` asserts against the full `System.getProperties()
   # Windows
   set MAVEN_OPTS="-server -Xmx256m -XX:MetaspaceSize=128m -XX:MaxMetaspaceSize=384m -XX:+UseG1GC -XX:+UseStringDeduplication -XX:+TieredCompilation -XX:TieredStopAtLevel=1 -XX:SoftRefLRUPolicyMSPerMB=50 -Djava.awt.headless=true"
   ```
+
+## Regression checks
+
+For test discovery, identify the provider and engine. Compare the selected tests with the
+XML reports and check the executed count.
