@@ -132,7 +132,6 @@ public class ProcessCheckerTest {
 
     @Test
     public void shouldCreateCheckerForCurrentProcess() {
-        // Get current process PID using reflection to stay Java 8 compatible
         String currentPid = getCurrentPid();
         if (currentPid == null) {
             // Skip test if we can't get PID
@@ -149,11 +148,6 @@ public class ProcessCheckerTest {
 
     @Test
     public void shouldSelectProcessHandleCheckerOnJava9Plus() {
-        if (!ProcessChecker.isProcessHandleSupported()) {
-            // Skip test if ProcessHandle is not available (Java 8)
-            return;
-        }
-
         String currentPid = getCurrentPid();
         if (currentPid == null) {
             return;
@@ -210,17 +204,13 @@ public class ProcessCheckerTest {
     }
 
     /**
-     * Gets the current process PID in a way that works on both Java 8 and Java 9+.
+     * Gets the current process PID.
      */
     private static String getCurrentPid() {
-        // Try ProcessHandle (Java 9+) first via reflection
         try {
-            Class<?> processHandleClass = Class.forName("java.lang.ProcessHandle");
-            Object currentHandle = processHandleClass.getMethod("current").invoke(null);
-            Long pid = (Long) processHandleClass.getMethod("pid").invoke(currentHandle);
-            return String.valueOf(pid);
-        } catch (Exception e) {
-            // Fall back to ManagementFactory (works on Java 8)
+            return String.valueOf(ProcessHandle.current().pid());
+        } catch (UnsupportedOperationException e) {
+            // Fall back to ManagementFactory
             try {
                 String name = ManagementFactory.getRuntimeMXBean().getName();
                 int atIndex = name.indexOf('@');

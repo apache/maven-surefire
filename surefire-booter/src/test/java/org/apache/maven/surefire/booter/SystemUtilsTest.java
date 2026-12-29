@@ -33,8 +33,6 @@ import org.mockito.MockedStatic;
 import static java.io.File.separator;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.util.concurrent.TimeUnit.SECONDS;
-import static org.apache.maven.surefire.shared.lang3.JavaVersion.JAVA_9;
-import static org.apache.maven.surefire.shared.lang3.JavaVersion.JAVA_RECENT;
 import static org.apache.maven.surefire.shared.lang3.SystemUtils.IS_OS_FREE_BSD;
 import static org.apache.maven.surefire.shared.lang3.SystemUtils.IS_OS_LINUX;
 import static org.apache.maven.surefire.shared.lang3.SystemUtils.IS_OS_NET_BSD;
@@ -142,18 +140,10 @@ public class SystemUtilsTest {
         public void shouldExtractJdkHomeFromRealPath() {
             File pathToJdk = SystemUtils.toJdkHomeFromJre();
 
-            if (JAVA_RECENT.atLeast(JAVA_9)) {
-                File realJdkHome = new File(System.getProperty("java.home")).getAbsoluteFile();
-                assertThat(realJdkHome).isDirectory();
-                assertThat(realJdkHome.getName()).isNotEqualTo("jre");
-                assertThat(pathToJdk).isEqualTo(realJdkHome);
-            } else {
-                File realJreHome = new File(System.getProperty("java.home")).getAbsoluteFile();
-                assertThat(realJreHome).isDirectory();
-                assertThat(realJreHome.getName()).isEqualTo("jre");
-                File realJdkHome = realJreHome.getParentFile();
-                assertThat(pathToJdk).isEqualTo(realJdkHome);
-            }
+            File realJdkHome = new File(System.getProperty("java.home")).getAbsoluteFile();
+            assertThat(realJdkHome).isDirectory();
+            assertThat(realJdkHome.getName()).isNotEqualTo("jre");
+            assertThat(pathToJdk).isEqualTo(realJdkHome);
         }
 
         @Test
@@ -161,16 +151,6 @@ public class SystemUtilsTest {
             assertThat(SystemUtils.isJava9AtLeast((BigDecimal) null)).isFalse();
             assertThat(SystemUtils.isJava9AtLeast(new BigDecimal("1.8"))).isFalse();
             assertThat(SystemUtils.isJava9AtLeast(new BigDecimal(9))).isTrue();
-        }
-
-        @Test
-        public void shouldBePlatformClassLoader() {
-            ClassLoader cl = SystemUtils.platformClassLoader();
-            if (JAVA_RECENT.atLeast(JAVA_9)) {
-                assertThat(cl).isNotNull();
-            } else {
-                assertThat(cl).isNull();
-            }
         }
 
         @Test
@@ -187,9 +167,7 @@ public class SystemUtilsTest {
 
         @Test
         public void shouldBePidOnJigsaw() {
-            assumeTrue(JAVA_RECENT.atLeast(JAVA_9));
-
-            Long actualPid = SystemUtils.pidOnJava9();
+            Long actualPid = SystemUtils.pid();
             String expectedPid =
                     ManagementFactory.getRuntimeMXBean().getName().split("@")[0].trim();
 
@@ -252,7 +230,7 @@ public class SystemUtilsTest {
 
         @Test
         public void shouldFindJvmStartedByShell() throws Exception {
-            assumeTrue(JAVA_RECENT.atLeast(JAVA_9) && !IS_OS_WINDOWS);
+            assumeTrue(!IS_OS_WINDOWS);
 
             // "; true" stops the shell from turning into java, so java runs as its child
             Process shell = new ProcessBuilder(
@@ -275,8 +253,6 @@ public class SystemUtilsTest {
 
         @Test
         public void shouldKeepPidOfJvmEvenWithJvmChild() throws Exception {
-            assumeTrue(JAVA_RECENT.atLeast(JAVA_9));
-
             Process jvm = new ProcessBuilder(java(), "-cp", classPath(), Sleeper.class.getName(), "with-child").start();
             try {
                 awaitReady(jvm);
@@ -290,7 +266,6 @@ public class SystemUtilsTest {
         @Test
         public void shouldFallBackWhenJvmNameUnknown() throws Exception {
             assertThat(SystemUtils.forkedJvmPidOf(null, "java")).isNull();
-            assumeTrue(JAVA_RECENT.atLeast(JAVA_9));
 
             Process jvm = new ProcessBuilder(java(), "-cp", classPath(), Sleeper.class.getName()).start();
             try {
@@ -360,13 +335,6 @@ public class SystemUtilsTest {
             testIsJava9AtLeast(new File(System.getProperty("java.home")));
         }
 
-        @Test
-        public void shouldBeSameJdk9() {
-            if (!JAVA_RECENT.atLeast(JAVA_9)) {
-                testIsJava9AtLeast(new File(System.getProperty("java.home")).getParentFile());
-            }
-        }
-
         private void testIsJava9AtLeast(File pathInJdk) {
             File path = new File(pathInJdk, "bin" + separator + "java");
 
@@ -379,25 +347,15 @@ public class SystemUtilsTest {
 
                 mocked.when(() -> SystemUtils.toJdkHomeFromJre(anyString())).thenCallRealMethod();
 
-                mocked.when(() -> SystemUtils.isBuiltInJava9AtLeast()).thenCallRealMethod();
-
                 mocked.when(() -> SystemUtils.toJdkVersionFromReleaseFile(any(File.class)))
                         .thenCallRealMethod();
 
                 mocked.when(() -> SystemUtils.isJava9AtLeast(any(BigDecimal.class)))
                         .thenCallRealMethod();
 
-                if (JAVA_RECENT.atLeast(JAVA_9)) {
-                    assertThat(SystemUtils.isJava9AtLeast(path.getAbsolutePath()))
-                            .isTrue();
-                } else {
-                    assertThat(SystemUtils.isJava9AtLeast(path.getAbsolutePath()))
-                            .isFalse();
-                }
+                assertThat(SystemUtils.isJava9AtLeast(path.getAbsolutePath())).isTrue();
 
                 mocked.verify(() -> SystemUtils.toJdkVersionFromReleaseFile(any(File.class)), times(0));
-
-                mocked.verify(() -> SystemUtils.isBuiltInJava9AtLeast(), times(1));
             }
         }
     }

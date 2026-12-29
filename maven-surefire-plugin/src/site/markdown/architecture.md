@@ -53,7 +53,7 @@ graph TD
     end
 
     subgraph "Layer 3 — Forked JVM Bootstrap"
-        SB["surefire-booter<br/><i>ForkedBooter, PpidChecker, IsolatedClassLoader</i>"]
+        SB["surefire-booter<br/><i>ForkedBooter, IsolatedClassLoader</i>"]
     end
 
     subgraph "Layer 2 — Extension Points"
@@ -130,7 +130,7 @@ sequenceDiagram
     FS->>FS: Build JVM command line<br/>(ForkConfiguration)
     FS->>Fork: Launch process<br/>(java -cp ... ForkedBooter)
 
-    Fork->>Fork: setupBooter()<br/>- Read .properties file<br/>- Set system properties<br/>- Connect communication channel<br/>- Start PpidChecker (orphan detection)
+    Fork->>Fork: setupBooter()<br/>- Read .properties file<br/>- Set system properties<br/>- Connect communication channel
 
     Fork->>Prov: Load provider via IsolatedClassLoader
     Fork->>Prov: invoke(testSet)
@@ -377,26 +377,8 @@ Shades the entire `surefire-junit-platform` provider (plus `surefire-api`, `sure
 
 ## Process Monitoring
 
-The forked JVM must detect when the parent Maven process dies to avoid becoming an orphan. Two complementary mechanisms exist, configured via `ProcessCheckerType`:
-
-### NATIVE mode (`PpidChecker`)
-
-Periodically checks if the parent PID is still alive by running platform-specific commands:
-
-| Platform | Command | Detection method |
-|----------|---------|-----------------|
-| **Linux/macOS** | `ps -o etime,pid <ppid>` | If elapsed time *decreases* between checks → PID was reused → parent is dead |
-| **Windows** | PowerShell `Win32_Process` query | If creation date changes → PID was reused |
-
-Runs on a 1-second schedule. If the parent is detected as dead → `Runtime.halt(1)`.
-
-### PING mode
-
+The forked JVM must detect when the parent Maven process dies to avoid becoming an orphan.
 The Maven process sends periodic `NOOP` commands through the communication channel. If no command is received within 30 seconds, the forked JVM considers the parent dead and halts.
-
-### Combined mode (`ALL`)
-
-Both NATIVE and PING run simultaneously. Either one can trigger a halt.
 
 ---
 

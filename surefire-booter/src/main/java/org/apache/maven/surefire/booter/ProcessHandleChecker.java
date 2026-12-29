@@ -20,18 +20,11 @@ package org.apache.maven.surefire.booter;
 
 import javax.annotation.Nonnull;
 
-import java.lang.reflect.Method;
+import java.time.Instant;
 import java.util.Optional;
 
-import static org.apache.maven.surefire.api.util.ReflectionUtils.invokeMethodWithArray;
-import static org.apache.maven.surefire.api.util.ReflectionUtils.tryGetMethod;
-import static org.apache.maven.surefire.api.util.ReflectionUtils.tryLoadClass;
-
 /**
- * Checks if a process is alive using the ProcessHandle API via reflection.
- * <p>
- * This implementation uses reflection to access the Java 9+ {@code ProcessHandle} API,
- * allowing the class to compile on Java 8 while functioning on Java 9+.
+ * Checks if a process is alive using the ProcessHandle API.
  * <p>
  * The checker detects two scenarios indicating the process is no longer available:
  * <ol>
@@ -43,77 +36,9 @@ import static org.apache.maven.surefire.api.util.ReflectionUtils.tryLoadClass;
  */
 final class ProcessHandleChecker implements ProcessChecker {
 
-    /** Whether ProcessHandle API is available and reflection setup succeeded */
-    private static final boolean AVAILABLE;
-
-    // Method references for ProcessHandle
-    private static final Method PROCESS_HANDLE_OF; // ProcessHandle.of(long) -> Optional<ProcessHandle>
-    private static final Method PROCESS_HANDLE_IS_ALIVE; // ProcessHandle.isAlive() -> boolean
-    private static final Method PROCESS_HANDLE_INFO; // ProcessHandle.info() -> ProcessHandle.Info
-
-    // Method references for ProcessHandle.Info
-    private static final Method INFO_START_INSTANT; // ProcessHandle.Info.startInstant() -> Optional<Instant>
-
-    // Method reference for Instant
-    private static final Method INSTANT_TO_EPOCH_MILLI; // Instant.toEpochMilli() -> long
-
-    static {
-        ClassLoader classLoader = Thread.currentThread().getContextClassLoader();
-
-        // Load classes using ReflectionUtils
-        Class<?> processHandleClass = tryLoadClass(classLoader, "java.lang.ProcessHandle");
-        Class<?> processHandleInfoClass = tryLoadClass(classLoader, "java.lang.ProcessHandle$Info");
-        Class<?> optionalClass = tryLoadClass(classLoader, "java.util.Optional");
-        Class<?> instantClass = tryLoadClass(classLoader, "java.time.Instant");
-
-        Method processHandleOf = null;
-        Method processHandleIsAlive = null;
-        Method processHandleInfo = null;
-        Method infoStartInstant = null;
-        Method optionalIsPresent = null;
-        Method optionalGet = null;
-        Method optionalOrElse = null;
-        Method instantToEpochMilli = null;
-
-        if (processHandleClass != null && processHandleInfoClass != null && optionalClass != null) {
-            // ProcessHandle methods
-            processHandleOf = tryGetMethod(processHandleClass, "of", long.class);
-            processHandleIsAlive = tryGetMethod(processHandleClass, "isAlive");
-            processHandleInfo = tryGetMethod(processHandleClass, "info");
-
-            // ProcessHandle.Info methods
-            infoStartInstant = tryGetMethod(processHandleInfoClass, "startInstant");
-
-            // Optional methods
-            optionalIsPresent = tryGetMethod(optionalClass, "isPresent");
-            optionalGet = tryGetMethod(optionalClass, "get");
-            optionalOrElse = tryGetMethod(optionalClass, "orElse", Object.class);
-
-            // Instant methods (for processInfo)
-            if (instantClass != null) {
-                instantToEpochMilli = tryGetMethod(instantClass, "toEpochMilli");
-            }
-        }
-
-        // All methods must be available for ProcessHandle API to be usable
-        AVAILABLE = processHandleOf != null
-                && processHandleIsAlive != null
-                && processHandleInfo != null
-                && infoStartInstant != null
-                && optionalIsPresent != null
-                && optionalGet != null
-                && optionalOrElse != null;
-
-        PROCESS_HANDLE_OF = processHandleOf;
-        PROCESS_HANDLE_IS_ALIVE = processHandleIsAlive;
-        PROCESS_HANDLE_INFO = processHandleInfo;
-        INFO_START_INSTANT = infoStartInstant;
-        INSTANT_TO_EPOCH_MILLI = instantToEpochMilli;
-    }
-
     private final long pid;
-    private final Object processHandle; // ProcessHandle (stored as Object)
-    private volatile Object initialStartInstant; // Instant (stored as Object)
+    private final ProcessHandle processHandle;
+    private volatile Instant initialStartInstant;
     private volatile boolean stopped;
 
     /**
@@ -125,27 +50,16 @@ final class ProcessHandleChecker implements ProcessChecker {
     ProcessHandleChecker(@Nonnull String pid) {
         this.pid = Long.parseLong(pid);
         try {
-            Optional<?> optionalObject = (Optional<?>) PROCESS_HANDLE_OF.invoke(null, this.pid);
-            processHandle = optionalObject.orElse(null);
+            processHandle = ProcessHandle.of(this.pid).orElse(null);
             initialStartInstant = getInitialStartInstant();
-        } catch (Exception e) {
+        } catch (UnsupportedOperationException e) {
             throw new IllegalStateException("Failed to initialize ProcessHandleChecker for PID " + pid, e);
         }
     }
 
-    /**
-     * Returns whether the ProcessHandle API is available for use.
-     * This is a static check that can be used by the factory.
-     *
-     * @return true if ProcessHandle API is available (Java 9+)
-     */
-    static boolean isAvailable() {
-        return AVAILABLE;
-    }
-
     @Override
     public boolean canUse() {
-        return (AVAILABLE && !stopped);
+        return !stopped;
     }
 
     /**
@@ -159,42 +73,35 @@ final class ProcessHandleChecker implements ProcessChecker {
         if (!canUse()) {
             throw new IllegalStateException("irrelevant to call isProcessAlive()");
         }
-
-        try {
-            // Check if process is still running: processHandle.isAlive()
-            boolean isAlive = invokeMethodWithArray(processHandle, PROCESS_HANDLE_IS_ALIVE);
-            if (!isAlive) {
-                return false;
-            }
-
-            // Verify it's the same process (not a reused PID)
-            if (initialStartInstant != null) {
-                // processHandle.info().startInstant()
-                Object info = invokeMethodWithArray(processHandle, PROCESS_HANDLE_INFO);
-                Optional<?> optionalInstant = invokeMethodWithArray(info, INFO_START_INSTANT);
-
-                if (optionalInstant.isPresent()) {
-                    Object currentStartInstant = optionalInstant.get();
-                    // PID was reused for a different process
-                    return currentStartInstant.equals(initialStartInstant);
-                }
-            }
-
-            return true;
-        } catch (RuntimeException e) {
-            // Reflection failed during runtime - treat as process not alive
+        if (processHandle == null) {
             return false;
         }
+
+        // Check if process is still running
+        boolean isAlive = processHandle.isAlive();
+        if (!isAlive) {
+            return false;
+        }
+
+        // Verify it's the same process (not a reused PID)
+        if (initialStartInstant != null) {
+            Optional<Instant> optionalInstant = processHandle.info().startInstant();
+
+            if (optionalInstant.isPresent()) {
+                Instant currentStartInstant = optionalInstant.get();
+                // PID was reused for a different process
+                return currentStartInstant.equals(initialStartInstant);
+            }
+        }
+
+        return true;
     }
 
-    private Object getInitialStartInstant() {
-        try {
-            Object info = invokeMethodWithArray(processHandle, PROCESS_HANDLE_INFO);
-            Optional<?> optionalInstant = invokeMethodWithArray(info, INFO_START_INSTANT);
-            return optionalInstant.orElse(null);
-        } catch (RuntimeException e) {
+    private Instant getInitialStartInstant() {
+        if (processHandle == null) {
             return null;
         }
+        return processHandle.info().startInstant().orElse(null);
     }
 
     @Override
@@ -215,16 +122,12 @@ final class ProcessHandleChecker implements ProcessChecker {
 
     @Override
     public ProcessInfo processInfo() {
-        Object startInstant = getInitialStartInstant();
-        if (startInstant == null || INSTANT_TO_EPOCH_MILLI == null) {
+        Instant startInstant = getInitialStartInstant();
+        if (startInstant == null) {
             return null;
         }
-        try {
-            long startTimeMillis = invokeMethodWithArray(startInstant, INSTANT_TO_EPOCH_MILLI);
-            return ProcessInfo.processHandleInfo(String.valueOf(pid), startTimeMillis);
-        } catch (RuntimeException e) {
-            return null;
-        }
+        long startTimeMillis = startInstant.toEpochMilli();
+        return ProcessInfo.processHandleInfo(String.valueOf(pid), startTimeMillis);
     }
 
     @Override
