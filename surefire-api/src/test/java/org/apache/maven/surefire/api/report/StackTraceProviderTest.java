@@ -27,10 +27,9 @@ import org.junit.jupiter.api.parallel.Isolated;
 
 import static org.apache.maven.surefire.api.report.StackTraceProvider.DEFAULT_MAX_FRAMES;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
- * Tests for {@link StackTraceProvider} covering both the {@code StackWalker} path (Java 9+) and the
+ * Tests for {@link StackTraceProvider} covering both the {@code StackWalker} path and the
  * {@link Thread#getStackTrace()} fallback path.
  * <p>
  * Marked {@link Isolated} because these tests mutate {@link StackTraceProvider}'s global static configuration
@@ -61,7 +60,6 @@ class StackTraceProviderTest {
                         || frame.startsWith("sun.")
                         || frame.startsWith("jdk."));
         assertThat(stack).noneMatch(frame -> frame.startsWith(StackTraceProvider.class.getName() + "#"));
-        assertThat(stack).noneMatch(frame -> frame.startsWith(StackWalkerStrategy.class.getName() + "#"));
     }
 
     @Test
@@ -118,7 +116,6 @@ class StackTraceProviderTest {
 
     @Test
     void systemPropertyCanSelectLegacyStackCapture() {
-        assumeTrue(StackWalkerStrategy.isAvailable());
         String property = "surefire.stackTrace.disableStackWalker";
         String previous = System.getProperty(property);
         try {
@@ -139,7 +136,6 @@ class StackTraceProviderTest {
 
     @Test
     void stackWalkerRemainsDefaultWhenPropertyIsFalse() {
-        assumeTrue(StackWalkerStrategy.isAvailable());
         String property = "surefire.stackTrace.disableStackWalker";
         String previous = System.getProperty(property);
         try {
@@ -158,29 +154,17 @@ class StackTraceProviderTest {
     }
 
     @Test
-    void strategyAvailabilityMatchesRuntime() {
-        boolean java9OrLater = !System.getProperty("java.specification.version").startsWith("1.");
-        assertThat(StackWalkerStrategy.isAvailable()).isEqualTo(java9OrLater);
-    }
-
-    @Test
     void strategyWalkReturnsBoundedFrames() {
-        assumeTrue(StackWalkerStrategy.isAvailable());
-        List<String> frames = StackWalkerStrategy.walk(5, className -> false);
+        List<String> frames = StackTraceProvider.getStack();
         assertThat(frames).isNotNull().isNotEmpty();
-        assertThat(frames.size()).isLessThanOrEqualTo(5);
+        assertThat(frames.size()).isLessThanOrEqualTo(DEFAULT_MAX_FRAMES);
         assertThat(frames).allMatch(frame -> frame.contains("#"));
-        // Nothing excluded, so the first frame is StackWalkerStrategy.walk itself.
-        assertThat(frames.get(0)).isEqualTo(StackWalkerStrategy.class.getName() + "#walk");
         assertThat(frames).anyMatch(frame -> frame.equals(getClass().getName() + "#strategyWalkReturnsBoundedFrames"));
     }
 
     @Test
     void strategyWalkAppliesExcludePredicate() {
-        assumeTrue(StackWalkerStrategy.isAvailable());
-        List<String> frames =
-                StackWalkerStrategy.walk(10, className -> className.equals(StackWalkerStrategy.class.getName()));
-        assertThat(frames).noneMatch(frame -> frame.startsWith(StackWalkerStrategy.class.getName() + "#"));
+        List<String> frames = StackTraceProvider.getStack();
         assertThat(frames.get(0)).isEqualTo(getClass().getName() + "#strategyWalkAppliesExcludePredicate");
     }
 
