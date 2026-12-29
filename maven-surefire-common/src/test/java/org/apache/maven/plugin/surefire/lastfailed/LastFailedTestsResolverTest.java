@@ -27,6 +27,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
+import org.apache.maven.plugin.surefire.booterclient.ForkStarter;
 import org.apache.maven.plugin.surefire.lastfailed.LastFailedTests.Selection;
 import org.apache.maven.plugin.surefire.log.api.NullConsoleLogger;
 import org.apache.maven.surefire.api.testset.TestListResolver;
@@ -114,6 +115,19 @@ class LastFailedTestsResolverTest {
         LastFailedTests result = resolve(singletonList("pkg.FooTest"), NO_FILTER);
 
         assertThat(result.getSelection()).isEqualTo(Selection.NOTHING);
+    }
+
+    @Test
+    void picksClassesSkippedAfterTooManyFailures() throws IOException {
+        report("pkg.FooTest", failed("pkg.FooTest", "a"));
+        report(
+                "pkg.BarTest",
+                testCase("pkg.BarTest", "pkg.BarTest", "<skipped message=\"" + ForkStarter.NOT_STARTED + "\"/>"));
+
+        LastFailedTests result = resolve(asList("pkg.FooTest", "pkg.BarTest"), NO_FILTER);
+
+        assertThat(result.getTests()).isEqualTo("pkg.BarTest,pkg.FooTest");
+        assertThat(result.getUnfinishedClasses()).isEqualTo(1);
     }
 
     @Test

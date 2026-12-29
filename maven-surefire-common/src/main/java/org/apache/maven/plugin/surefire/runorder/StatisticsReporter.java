@@ -20,7 +20,10 @@ package org.apache.maven.plugin.surefire.runorder;
 
 import java.io.File;
 import java.io.IOException;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
+import org.apache.maven.plugin.surefire.booterclient.ForkStarter;
 import org.apache.maven.plugin.surefire.log.api.ConsoleLogger;
 import org.apache.maven.plugin.surefire.log.api.NullConsoleLogger;
 import org.apache.maven.surefire.api.report.ReportEntry;
@@ -35,6 +38,8 @@ public class StatisticsReporter {
     private final RunEntryStatisticsMap existing;
 
     private final RunEntryStatisticsMap newResults;
+
+    private final Set<String> notStartedClasses = ConcurrentHashMap.newKeySet();
 
     private final File dataFile;
 
@@ -71,6 +76,8 @@ public class StatisticsReporter {
             return;
         }
         try {
+            // these classes didn't run, so keep what we know about their tests
+            newResults.copyClasses(existing, notStartedClasses);
             newResults.serialize(dataFile);
         } catch (IOException e) {
             throw new RuntimeException(e);
@@ -82,7 +89,11 @@ public class StatisticsReporter {
     }
 
     public void testSkipped(ReportEntry report) {
-        newResults.add(existing.createNextGeneration(report));
+        if (ForkStarter.NOT_STARTED.equals(report.getMessage())) {
+            notStartedClasses.add(report.getSourceName());
+        } else {
+            newResults.add(existing.createNextGeneration(report));
+        }
     }
 
     public void testError(ReportEntry report) {

@@ -142,6 +142,12 @@ import static org.apache.maven.surefire.booter.SystemUtils.toJdkHomeFromJre;
  * @author Kristian Rosenvold
  */
 public class ForkStarter {
+    /**
+     * The skip message of a test class whose JVM we didn't start. {@code runLastFailed} looks for it in the reports,
+     * and the run order statistics keep what they know about such a class.
+     */
+    public static final String NOT_STARTED = "skipAfterFailureCount has been reached";
+
     private static final String EXECUTION_EXCEPTION = "ExecutionException";
 
     private static final long PING_IN_SECONDS = 10;
@@ -481,8 +487,8 @@ public class ForkStarter {
                 ? ((TypeEncodedValue) testSet).getValue()
                 : ((Class<?>) testSet).getName();
         RunListener listener = reporterFactory.createTestReportListener();
-        SimpleReportEntry skipped = SimpleReportEntry.ignored(
-                NORMAL_RUN, 1L, className, null, className, null, "skipAfterFailureCount has been reached");
+        SimpleReportEntry skipped =
+                SimpleReportEntry.ignored(NORMAL_RUN, 1L, className, null, className, null, NOT_STARTED);
         listener.testSetStarting(skipped);
         listener.testSkipped(skipped);
         listener.testSetCompleted(skipped);

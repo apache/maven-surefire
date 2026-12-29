@@ -28,6 +28,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 
+import org.apache.maven.plugin.surefire.booterclient.ForkStarter;
 import org.apache.maven.plugin.surefire.log.api.ConsoleLogger;
 import org.apache.maven.surefire.api.report.ReportEntry;
 import org.apache.maven.surefire.api.report.SimpleReportEntry;
@@ -411,6 +412,23 @@ public class RunEntryStatisticsMapTest {
         lines = Files.readAllLines(data.toPath(), UTF_8);
         assertThat(lines).hasSize(3);
         assertThat(lines).containsSequence("1,10,abc,test", "1,42,abc,line1", " line2");
+    }
+
+    @Test
+    public void classThatDidNotStartKeepsTheHistoryOfItsTests(@TempDir File dir) throws IOException {
+        File data = new File(dir, "stats");
+        Files.write(
+                data.toPath(), Arrays.asList("0,21,pkg.FooTest,a", "5,18,pkg.FooTest,b", "7,3,pkg.BarTest,a"), UTF_8);
+        StatisticsReporter reporter = new StatisticsReporter(data);
+
+        reporter.testSkipped(SimpleReportEntry.ignored(
+                NORMAL_RUN, 1L, "pkg.FooTest", null, "pkg.FooTest", null, ForkStarter.NOT_STARTED));
+        reporter.testSkipped(new SimpleReportEntry(NORMAL_RUN, 2L, "pkg.BarTest", null, "a", null));
+        reporter.testSetCompleted();
+        reporter.runCompleted();
+
+        assertThat(Files.readAllLines(data.toPath(), UTF_8))
+                .containsExactlyInAnyOrder("0,21,pkg.FooTest,a", "5,18,pkg.FooTest,b", "8,0,pkg.BarTest,a");
     }
 
     class A {}

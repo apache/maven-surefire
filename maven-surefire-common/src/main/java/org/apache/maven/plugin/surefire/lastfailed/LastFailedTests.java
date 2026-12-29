@@ -95,7 +95,7 @@ public final class LastFailedTests {
     }
 
     /**
-     * @return the number of classes that didn't finish because the last run stopped early
+     * @return the number of classes that didn't finish, or didn't start, because the last run stopped early
      */
     public int getUnfinishedClasses() {
         return unfinishedClasses;

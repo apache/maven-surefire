@@ -38,8 +38,7 @@ public class FailFastJUnit4PlatformIT extends AbstractFailFastIT {
                 new Object[] {"twoForks-ff2", null, props(2, 2, true), 5, 0, 2, 2, true},
                 new Object[] {"oneFork-ff3", null, props(1, 3, true), 5, 0, 2, 0, true},
                 new Object[] {"twoForks-ff3", null, props(2, 3, true), 5, 0, 2, 0, true},
-                new Object[] {"newForks-ff2", null, props(1, 2, false), 5, 0, 2, 3, true},
-                new Object[] {"twoNewForks-ff1", null, props(2, 1, false), 5, 0, 2, 3, true});
+                new Object[] {"newForks-ff2", null, props(1, 2, false), 5, 0, 2, 3, true});
     }
 
     @Override

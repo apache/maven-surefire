@@ -33,6 +33,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 
+import org.apache.maven.plugin.surefire.booterclient.ForkStarter;
 import org.apache.maven.plugin.surefire.log.api.ConsoleLogger;
 import org.apache.maven.plugins.surefire.report.ReportTestCase;
 import org.apache.maven.plugins.surefire.report.ReportTestSuite;
@@ -129,12 +130,15 @@ public final class LastFailedTestsResolver {
         // sorted, so the result is always the same
         Map<String, Set<String>> failedMethods = new TreeMap<>();
         Set<String> failedClasses = new TreeSet<>();
+        Set<String> unfinishedClasses = new TreeSet<>();
         // the class whose report holds a failed method, e.g. OrderTest for OrderTest$Create
         Map<String, String> reportClasses = new HashMap<>();
         for (Map.Entry<ReportTestSuite, String> report : suites.entrySet()) {
             String reportClass = report.getValue();
             for (ReportTestCase testCase : report.getKey().getTestCases()) {
-                if (!testCase.hasFailure() && !testCase.hasError()) {
+                boolean notStarted =
+                        testCase.hasSkipped() && ForkStarter.NOT_STARTED.equals(testCase.getFailureMessage());
+                if (!testCase.hasFailure() && !testCase.hasError() && !notStarted) {
                     continue;
                 }
                 String className = toClassName(testCase.getFullClassName());
@@ -143,10 +147,11 @@ public final class LastFailedTestsResolver {
                     logger.debug("runLastFailed ignores " + testCase.getFullName() + ", not a test class of this run");
                     continue;
                 }
-                String methodName = phrasedMethodNames ? null : toMethodName(testCase.getName(), className);
+                String methodName =
+                        notStarted || phrasedMethodNames ? null : toMethodName(testCase.getName(), className);
                 if (methodName == null) {
                     if (shouldRun(userFilter, className, reportClass, null)) {
-                        failedClasses.add(className);
+                        (notStarted ? unfinishedClasses : failedClasses).add(className);
                     }
                 } else if (shouldRun(userFilter, className, reportClass, methodName)) {
                     failedMethods
@@ -157,7 +162,6 @@ public final class LastFailedTestsResolver {
             }
         }
 
-        Set<String> unfinishedClasses = new TreeSet<>();
         if (unfinishedRunClasses != null) {
             Set<String> finishedTopLevelClasses = new HashSet<>();
             for (ReportTestSuite suite : suites.keySet()) {
@@ -174,8 +178,8 @@ public final class LastFailedTestsResolver {
                     unfinishedClasses.add(className);
                 }
             }
-            unfinishedClasses.removeAll(failedClasses);
         }
+        unfinishedClasses.removeAll(failedClasses);
 
         Set<String> wholeClasses = new TreeSet<>(failedClasses);
         wholeClasses.addAll(unfinishedClasses);
