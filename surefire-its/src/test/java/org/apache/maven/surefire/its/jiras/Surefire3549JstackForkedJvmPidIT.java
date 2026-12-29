@@ -44,7 +44,6 @@ public class Surefire3549JstackForkedJvmPidIT extends SurefireJUnit4IntegrationT
 
     @BeforeEach
     public void needsJstack() {
-        assumeTrue(IS_JAVA9_PLUS, "the fork PID is only known on Java 9+");
         assumeTrue(jstackAvailable(), "jstack not found in this JDK");
     }
 

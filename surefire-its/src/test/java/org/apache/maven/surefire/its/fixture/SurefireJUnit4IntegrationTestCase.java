@@ -31,11 +31,7 @@ import static java.lang.Double.parseDouble;
  * @author Kristian Rosenvold
  */
 public abstract class SurefireJUnit4IntegrationTestCase {
-    private static final int JAVA9_VERSION = 9;
-
     public static final double JAVA_VERSION = javaVersion();
-
-    public static final boolean IS_JAVA9_PLUS = isJDK9Plus();
 
     public OutputValidator executeErrorFreeTest(String sourceName, int total) {
         return unpack(sourceName).executeTest().verifyErrorFree(total);
@@ -64,9 +60,5 @@ public abstract class SurefireJUnit4IntegrationTestCase {
 
     private static double javaVersion() {
         return parseDouble(System.getProperty("java.specification.version"));
-    }
-
-    private static boolean isJDK9Plus() {
-        return javaVersion() >= JAVA9_VERSION;
     }
 }

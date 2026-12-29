@@ -37,8 +37,6 @@ import org.apache.maven.surefire.api.util.ReflectionUtils;
 
 import static java.util.Objects.requireNonNull;
 import static org.apache.maven.surefire.api.util.ReflectionUtils.invokeMethodWithArray;
-import static org.apache.maven.surefire.shared.lang3.JavaVersion.JAVA_9;
-import static org.apache.maven.surefire.shared.lang3.JavaVersion.JAVA_RECENT;
 import static org.apache.maven.surefire.shared.lang3.StringUtils.isNumeric;
 import static org.apache.maven.surefire.shared.lang3.SystemUtils.IS_OS_FREE_BSD;
 import static org.apache.maven.surefire.shared.lang3.SystemUtils.IS_OS_LINUX;
@@ -162,19 +160,8 @@ public final class SystemUtils {
         }
     }
 
-    public static boolean isBuiltInJava9AtLeast() {
-        return JAVA_RECENT.atLeast(JAVA_9);
-    }
-
     public static boolean isJava9AtLeast(BigDecimal version) {
         return version != null && version.compareTo(JIGSAW_JAVA_VERSION) >= 0;
-    }
-
-    public static ClassLoader platformClassLoader() {
-        if (isBuiltInJava9AtLeast()) {
-            return reflectClassLoader(ClassLoader.class, "getPlatformClassLoader");
-        }
-        return null;
     }
 
     public static Long pid() {

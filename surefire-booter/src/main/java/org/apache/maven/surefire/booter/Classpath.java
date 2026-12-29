@@ -116,7 +116,7 @@ public final class Classpath implements Iterable<String>, Cloneable {
     public ClassLoader createClassLoader(boolean childDelegation, boolean enableAssertions, @Nonnull String roleName)
             throws SurefireExecutionException {
         try {
-            ClassLoader parent = SystemUtils.platformClassLoader();
+            ClassLoader parent = ClassLoader.getPlatformClassLoader();
             IsolatedClassLoader classLoader = new IsolatedClassLoader(parent, childDelegation, roleName);
             for (String classPathElement : unmodifiableElements) {
                 classLoader.addURL(new File(classPathElement).toURI().toURL());
