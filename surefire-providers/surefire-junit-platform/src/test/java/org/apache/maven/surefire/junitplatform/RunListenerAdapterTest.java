@@ -65,7 +65,6 @@ import org.opentest4j.TestSkippedException;
 import static java.util.Collections.emptyList;
 import static java.util.Collections.singleton;
 import static java.util.Collections.singletonList;
-import static java.util.stream.Collectors.toList;
 import static org.apache.maven.surefire.api.report.RunMode.NORMAL_RUN;
 import static org.apache.maven.surefire.api.report.RunMode.RERUN_TEST_AFTER_FAILURE;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -2269,6 +2268,6 @@ public class RunListenerAdapterTest {
     private List<String> indexedTestIds() throws Exception {
         Map<ClassMethod, Long> indexes =
                 getInternalState(getInternalState(adapter, "classMethodIndexer"), "testIdMapping");
-        return indexes.keySet().stream().map(ClassMethod::getMethod).collect(toList());
+        return indexes.keySet().stream().map(ClassMethod::getMethod).toList();
     }
 }

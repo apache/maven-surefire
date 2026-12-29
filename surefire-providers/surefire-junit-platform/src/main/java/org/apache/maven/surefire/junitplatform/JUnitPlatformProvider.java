@@ -78,7 +78,6 @@ import static java.util.Arrays.stream;
 import static java.util.Optional.empty;
 import static java.util.Optional.of;
 import static java.util.logging.Level.WARNING;
-import static java.util.stream.Collectors.toList;
 import static org.apache.maven.surefire.api.booter.ProviderParameterNames.EXCLUDEDGROUPS_PROP;
 import static org.apache.maven.surefire.api.booter.ProviderParameterNames.EXCLUDES_SCAN_LIST;
 import static org.apache.maven.surefire.api.booter.ProviderParameterNames.EXCLUDE_JUNIT5_ENGINES_PROP;
@@ -369,7 +368,7 @@ public class JUnitPlatformProvider extends AbstractProvider {
         for (String listener : stream(listeners.split(","))
                 .map(String::trim)
                 .filter(trimmed -> !trimmed.isEmpty())
-                .collect(toList())) {
+                .toList()) {
             TestExecutionListener testExecutionListener = instantiateTestExecutionListener(cl, listener);
             if (testExecutionListener != null) {
                 testExecutionListeners.add(testExecutionListener);
@@ -536,7 +535,7 @@ public class JUnitPlatformProvider extends AbstractProvider {
         }
         return groupFilters.stream()
                 .map(JUnitPlatformProvider::leaveTestNgTestsAlone)
-                .collect(toList());
+                .toList();
     }
 
     /**
@@ -764,7 +763,7 @@ public class JUnitPlatformProvider extends AbstractProvider {
                 : of(stream(property.split("[,]+"))
                         .filter(StringUtils::isNotBlank)
                         .map(String::trim)
-                        .collect(toList()));
+                        .toList());
     }
 
     private Stoppable prepareFailFastSupport(

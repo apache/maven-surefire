@@ -56,7 +56,6 @@ import static java.util.Collections.emptySet;
 import static java.util.Collections.unmodifiableSet;
 import static java.util.Comparator.comparing;
 import static java.util.stream.Collectors.joining;
-import static java.util.stream.Collectors.toList;
 import static org.apache.maven.surefire.api.report.RunMode.RERUN_TEST_AFTER_FAILURE;
 import static org.apache.maven.surefire.api.util.internal.ObjectUtils.systemProps;
 import static org.apache.maven.surefire.shared.lang3.StringUtils.isNotBlank;
@@ -254,9 +253,9 @@ final class RunListenerAdapter implements TestExecutionListener, TestOutputRecei
                 : testPlan.getDescendants(testIdentifier).stream()
                         .filter(TestIdentifier::isTest)
                         .sorted(comparing(TestIdentifier::getUniqueId))
-                        .collect(toList());
+                        .toList();
         List<TestIdentifier> targetedTests =
-                discoveredTests.stream().filter(this::isRerunTarget).collect(toList());
+                discoveredTests.stream().filter(this::isRerunTarget).toList();
 
         if (discoveredTests.isEmpty()) {
             runListener.testAssumptionFailure(createReportEntry(testIdentifier, testExecutionResult, elapsed));

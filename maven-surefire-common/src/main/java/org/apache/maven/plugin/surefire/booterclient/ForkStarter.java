@@ -102,7 +102,6 @@ import static java.util.concurrent.Executors.newCachedThreadPool;
 import static java.util.concurrent.Executors.newScheduledThreadPool;
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static java.util.concurrent.TimeUnit.SECONDS;
-import static java.util.stream.Collectors.toList;
 import static java.util.stream.StreamSupport.stream;
 import static org.apache.maven.plugin.surefire.AbstractSurefireMojo.createCopyAndReplaceForkNumPlaceholder;
 import static org.apache.maven.plugin.surefire.SurefireHelper.DUMP_FILE_PREFIX;
@@ -395,7 +394,7 @@ public class ForkStarter {
                         }
                     })
                     .map(executor::submit)
-                    .collect(toList());
+                    .toList();
 
             return awaitResultsDone(results, executor);
         } finally {
@@ -456,7 +455,7 @@ public class ForkStarter {
                         }
                     })
                     .map(executor::submit)
-                    .collect(toList());
+                    .toList();
 
             return awaitResultsDone(results, executor);
         } finally {
@@ -896,7 +895,7 @@ public class ForkStarter {
         if (isForkJvmDifferentFromBuildJvm()) {
             return discoverTestClassNames(effectiveSystemProperties).stream()
                     .map(testClassName -> new TypeEncodedValue(Class.class.getName(), testClassName))
-                    .collect(toList());
+                    .toList();
         }
         return getSuitesIterator();
     }
@@ -981,7 +980,7 @@ public class ForkStarter {
             return Files.readAllLines(discoveryFile.toPath(), UTF_8).stream()
                     .map(String::trim)
                     .filter(line -> !line.isEmpty())
-                    .collect(toList());
+                    .toList();
         } catch (IOException e) {
             throw new SurefireBooterForkException("Cannot read discovered tests from " + discoveryFile, e);
         }
