@@ -25,7 +25,10 @@ import java.net.URI;
 import java.nio.ByteBuffer;
 import java.nio.channels.Pipe;
 import java.nio.channels.ReadableByteChannel;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
 
+import org.apache.maven.plugin.surefire.log.api.NullConsoleLogger;
 import org.apache.maven.surefire.api.fork.ForkNodeArguments;
 import org.apache.maven.surefire.extensions.CommandReader;
 import org.apache.maven.surefire.extensions.ForkChannel;
@@ -35,6 +38,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.parallel.Isolated;
 
+import static java.nio.charset.StandardCharsets.US_ASCII;
+import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Timeout.ThreadMode.SEPARATE_THREAD;
@@ -101,7 +106,7 @@ public class SurefireForkChannelTest {
     @Timeout(value = 15, threadMode = SEPARATE_THREAD)
     public void shouldFailWhenTheForkExits0AndNothingConnects() throws Exception {
         // like argLine=-version: the JVM ends fine but never runs the tests
-        try (ForkChannel channel = new SurefireForkChannel(arguments(), 2)) {
+        try (ForkChannel channel = new SurefireForkChannel(arguments(), 2, 60)) {
             channel.tryConnectToClient();
             channel.bindCommandReader(mock(CommandReader.class), null);
             channel.setForkedProcess(process(false, 0));
@@ -114,6 +119,84 @@ public class SurefireForkChannelTest {
                     .isInstanceOf(IOException.class)
                     .hasMessageContaining("The forked VM exited with code 0 before connecting to Maven");
         }
+    }
+
+    @Test
+    @Timeout(value = 15, threadMode = SEPARATE_THREAD)
+    public void shouldSkipAClientWhichDoesNotSendTheSessionId() throws Exception {
+        assertForkConnectsAfter(client -> {});
+    }
+
+    @Test
+    @Timeout(value = 15, threadMode = SEPARATE_THREAD)
+    public void shouldSkipAClientWhichDisconnects() throws Exception {
+        assertForkConnectsAfter(Socket::close);
+    }
+
+    @Test
+    @Timeout(value = 15, threadMode = SEPARATE_THREAD)
+    public void shouldFailWhenOnlyOtherClientsConnect() throws Exception {
+        ForkNodeArguments arguments = arguments();
+        when(arguments.getSessionId()).thenReturn(UUID.randomUUID().toString());
+        when(arguments.getConsoleLogger()).thenReturn(new NullConsoleLogger());
+        try (ForkChannel channel = new SurefireForkChannel(arguments, 60, 1)) {
+            channel.tryConnectToClient();
+            channel.bindCommandReader(mock(CommandReader.class), null);
+            channel.setForkedProcess(process(true, 0));
+
+            URI uri = new URI(channel.getForkNodeConnectionString());
+            for (int i = 0; i < 10; i++) {
+                new Socket(uri.getHost(), uri.getPort()).close();
+            }
+
+            ReadableByteChannel stdOut = mock(ReadableByteChannel.class);
+            when(stdOut.read(any(ByteBuffer.class))).thenReturn(-1);
+            CountdownCloseable countdown = new CountdownCloseable(() -> {}, 1);
+
+            assertThatThrownBy(() -> channel.bindEventHandler(event -> {}, countdown, stdOut))
+                    .isInstanceOf(IOException.class)
+                    .hasMessageContaining("did not send the session id");
+        }
+    }
+
+    private void assertForkConnectsAfter(ClientAction action) throws Exception {
+        String sessionId = UUID.randomUUID().toString();
+        ForkNodeArguments arguments = arguments();
+        when(arguments.getSessionId()).thenReturn(sessionId);
+        when(arguments.getConsoleLogger()).thenReturn(new NullConsoleLogger());
+        CountDownLatch bye = new CountDownLatch(1);
+        CommandReader commands = mock(CommandReader.class);
+        // the end of the commands closes the connection, so don't end them before the event arrives
+        when(commands.readNextCommand()).thenAnswer(invocation -> {
+            bye.await(10, SECONDS);
+            return null;
+        });
+        try (ForkChannel channel = new SurefireForkChannel(arguments, 60, 1)) {
+            channel.tryConnectToClient();
+            channel.bindCommandReader(commands, null);
+            channel.setForkedProcess(process(true, 0));
+
+            ReadableByteChannel stdOut = mock(ReadableByteChannel.class);
+            when(stdOut.read(any(ByteBuffer.class))).thenReturn(-1);
+            CountdownCloseable countdown = new CountdownCloseable(() -> {}, 1);
+
+            URI uri = new URI(channel.getForkNodeConnectionString());
+            try (Socket other = new Socket(uri.getHost(), uri.getPort())) {
+                action.accept(other);
+                try (Socket fork = new Socket(uri.getHost(), uri.getPort())) {
+                    fork.getOutputStream().write(sessionId.getBytes(US_ASCII));
+
+                    channel.bindEventHandler(event -> bye.countDown(), countdown, stdOut);
+                    fork.getOutputStream().write(":maven-surefire-event:\u0003:bye:".getBytes(US_ASCII));
+
+                    assertThat(bye.await(10, SECONDS)).isTrue();
+                }
+            }
+        }
+    }
+
+    private interface ClientAction {
+        void accept(Socket client) throws IOException;
     }
 
     private void assertConnectsLate(Process process) throws Exception {

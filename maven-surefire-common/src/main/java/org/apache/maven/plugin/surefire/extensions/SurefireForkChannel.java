@@ -31,6 +31,7 @@ import java.nio.Buffer;
 import java.nio.ByteBuffer;
 import java.nio.channels.AsynchronousServerSocketChannel;
 import java.nio.channels.AsynchronousSocketChannel;
+import java.nio.channels.ClosedChannelException;
 import java.nio.channels.ReadableByteChannel;
 import java.nio.channels.WritableByteChannel;
 import java.util.concurrent.ExecutionException;
@@ -53,6 +54,7 @@ import static java.net.StandardSocketOptions.SO_REUSEADDR;
 import static java.net.StandardSocketOptions.TCP_NODELAY;
 import static java.nio.channels.AsynchronousServerSocketChannel.open;
 import static java.nio.charset.StandardCharsets.US_ASCII;
+import static java.util.concurrent.TimeUnit.NANOSECONDS;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.apache.maven.surefire.api.util.internal.Channels.newBufferedChannel;
 import static org.apache.maven.surefire.api.util.internal.Channels.newChannel;
@@ -76,8 +78,11 @@ import static org.apache.maven.surefire.shared.lang3.StringUtils.isNotBlank;
  * The channel is closed after the forked JVM has finished normally or the shutdown hook is executed in the plugin.
  */
 final class SurefireForkChannel extends ForkChannel {
+    private static final int MAX_REJECTED_CLIENTS = 10;
+
     private final AsynchronousServerSocketChannel server;
     private final int zeroExitGraceSeconds;
+    private final int verificationSeconds;
     private final String localHost;
     private final int localPort;
     private final String sessionId;
@@ -91,20 +96,24 @@ final class SurefireForkChannel extends ForkChannel {
     private volatile CommandBindings commandBindings;
 
     SurefireForkChannel(@Nonnull ForkNodeArguments arguments) throws IOException {
-        this(arguments, 60);
+        this(arguments, 60, 10);
     }
 
     /**
      * @param zeroExitGraceSeconds how long the fork may still connect after it exited with code 0
+     * @param verificationSeconds how long a connected client may take to send the session id
      */
-    SurefireForkChannel(@Nonnull ForkNodeArguments arguments, int zeroExitGraceSeconds) throws IOException {
+    SurefireForkChannel(@Nonnull ForkNodeArguments arguments, int zeroExitGraceSeconds, int verificationSeconds)
+            throws IOException {
         super(arguments);
         this.zeroExitGraceSeconds = zeroExitGraceSeconds;
+        this.verificationSeconds = verificationSeconds;
         // the JVM-wide default group; a group per fork was never shut down and leaked a thread and file handles
         server = open();
         setTrueOptions(SO_REUSEADDR, TCP_NODELAY, SO_KEEPALIVE);
         InetAddress ip = InetAddress.getLoopbackAddress();
-        server.bind(new InetSocketAddress(ip, 0), 1);
+        // default backlog: the fork must be able to connect while another client is being verified
+        server.bind(new InetSocketAddress(ip, 0));
         InetSocketAddress localAddress = (InetSocketAddress) server.getLocalAddress();
         localHost = localAddress.getHostString();
         localPort = localAddress.getPort();
@@ -208,16 +217,45 @@ final class SurefireForkChannel extends ForkChannel {
         }
     }
 
-    private void verifySessionId() throws InterruptedException, IOException {
+    /**
+     * Waits for the client that sends the session id. A client that connects without sending it is disconnected, so
+     * that it doesn't take the place of the forked JVM. Gives up after {@link #MAX_REJECTED_CLIENTS} such clients.
+     */
+    private AsynchronousSocketChannel getVerifiedChannel() throws InterruptedException, IOException {
+        for (int rejected = 0; rejected < MAX_REJECTED_CLIENTS; rejected++) {
+            AsynchronousSocketChannel channel = getChannel();
+            if (verifySessionId(channel)) {
+                return channel;
+            }
+            channel.close();
+            if (!server.isOpen()) {
+                throw new ClosedChannelException();
+            }
+            getArguments()
+                    .getConsoleLogger()
+                    .warning("Closed a connection to port " + localPort
+                            + " that did not send the session id. Still waiting for the forked VM.");
+            session = server.accept();
+        }
+        throw new IOException("Closed " + MAX_REJECTED_CLIENTS + " connections to port " + localPort
+                + " that did not send the session id. The forked VM did not connect to Maven.");
+    }
+
+    /**
+     * @return {@code false} if the client disconnected or sent nothing or too little in time
+     * @throws InvalidSessionIdException if the client sent another session id
+     */
+    private boolean verifySessionId(AsynchronousSocketChannel channel) throws InterruptedException, IOException {
         try {
             ByteBuffer buffer = ByteBuffer.allocate(sessionId.length());
+            long deadline = System.nanoTime() + SECONDS.toNanos(verificationSeconds);
             int read;
             do {
-                read = getChannel().read(buffer).get();
+                read = channel.read(buffer).get(deadline - System.nanoTime(), NANOSECONDS);
             } while (read != -1 && buffer.hasRemaining());
 
             if (read == -1) {
-                throw new IOException("Channel closed while verifying the client.");
+                return false;
             }
 
             ((Buffer) buffer).flip();
@@ -225,9 +263,16 @@ final class SurefireForkChannel extends ForkChannel {
             if (!clientSessionId.equals(sessionId)) {
                 throw new InvalidSessionIdException(clientSessionId, sessionId);
             }
+            return true;
+        } catch (TimeoutException e) {
+            return false;
         } catch (ExecutionException e) {
             Throwable cause = e.getCause();
-            throw cause instanceof IOException ? (IOException) cause : new IOException(cause);
+            if (cause instanceof IOException) {
+                // the client reset the connection
+                return false;
+            }
+            throw new IOException(cause);
         }
     }
 
@@ -284,10 +329,7 @@ final class SurefireForkChannel extends ForkChannel {
 
         @Override
         protected void job() throws IOException, InterruptedException {
-            AsynchronousSocketChannel channel = getChannel();
-            if (isNotBlank(sessionId)) {
-                verifySessionId();
-            }
+            AsynchronousSocketChannel channel = isNotBlank(sessionId) ? getVerifiedChannel() : getChannel();
             eventBindings.bindEventHandler(channel);
             commandBindings.bindCommandSender(channel);
         }
