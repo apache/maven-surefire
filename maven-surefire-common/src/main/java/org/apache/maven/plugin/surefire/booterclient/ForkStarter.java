@@ -574,8 +574,7 @@ public class ForkStarter {
             Long pluginPid = forkConfiguration.getPluginPlatform().getPluginPid();
             log.debug("Determined Maven Process ID " + pluginPid);
             String connectionString = forkChannel.getForkNodeConnectionString();
-            log.debug("Fork Channel [" + forkNumber + "] connection string '" + connectionString
-                    + "' for the implementation " + forkChannel.getClass());
+            logForkChannelConnectionString(log, forkNumber, connectionString, forkChannel);
             surefireProperties = booterSerializer.serialize(
                     providerProperties,
                     providerConfiguration,
@@ -795,6 +794,16 @@ public class ForkStarter {
         }
         Map<String, String> env = cli.toProcessBuilder().environment();
         return startsDebugger(env.get("JAVA_TOOL_OPTIONS")) || startsDebugger(env.get("JDK_JAVA_OPTIONS"));
+    }
+
+    static String redactSessionId(String connectionString) {
+        return connectionString.replaceAll("([?&]sessionId=)[^&]*", "$1<redacted>");
+    }
+
+    static void logForkChannelConnectionString(
+            ConsoleLogger log, int forkNumber, String connectionString, ForkChannel forkChannel) {
+        log.debug("Fork Channel [" + forkNumber + "] connection string '" + redactSessionId(connectionString)
+                + "' for the implementation " + forkChannel.getClass());
     }
 
     private static boolean startsDebugger(String options) {
