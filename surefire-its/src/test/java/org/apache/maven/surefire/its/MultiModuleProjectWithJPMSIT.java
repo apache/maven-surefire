@@ -35,8 +35,7 @@ import static org.hamcrest.Matchers.is;
 public class MultiModuleProjectWithJPMSIT extends AbstractJava9PlusIT {
     @Test
     public void test() throws VerificationException {
-        OutputValidator validator = assumeJava9()
-                .debugLogging()
+        OutputValidator validator = unpack().debugLogging()
                 .executeVerify()
                 .verifyErrorFreeLog()
                 .assertThatLogLine(containsString("Lets see JDKModulePath"), is(2))

@@ -18,8 +18,6 @@
  */
 package org.apache.maven.surefire.its.fixture;
 
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
-
 /**
  * Abstract test class for Jigsaw tests.
  *
@@ -28,11 +26,6 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  */
 public abstract class AbstractJava9PlusIT extends SurefireJUnit4IntegrationTestCase {
     protected abstract String getProjectDirectoryName();
-
-    protected SurefireLauncher assumeJava9() {
-        assumeTrue(IS_JAVA9_PLUS, "There's no JDK 9 provided.");
-        return unpack();
-    }
 
     protected String getSuffix() {
         return null;
@@ -48,7 +41,7 @@ public abstract class AbstractJava9PlusIT extends SurefireJUnit4IntegrationTestC
         throw new UnsupportedOperationException();
     }
 
-    private SurefireLauncher unpack() {
+    protected SurefireLauncher unpack() {
         return unpack(getClass(), getProjectDirectoryName(), getSuffix());
     }
 }

@@ -32,8 +32,7 @@ import static org.hamcrest.Matchers.is;
 public class Surefire1570ModularFailsafeIT extends AbstractJava9PlusIT {
     @Test
     public void shouldRunWithJupiterApi() throws Exception {
-        assumeJava9()
-                .debugLogging()
+        unpack().debugLogging()
                 .executeVerify()
                 .verifyErrorFreeLog()
                 .assertThatLogLine(containsString("Lets see JDKModulePath"), is(2))

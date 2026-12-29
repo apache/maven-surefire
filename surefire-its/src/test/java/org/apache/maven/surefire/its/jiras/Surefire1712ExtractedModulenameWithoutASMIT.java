@@ -33,8 +33,7 @@ import static org.hamcrest.CoreMatchers.is;
 public class Surefire1712ExtractedModulenameWithoutASMIT extends AbstractJava9PlusIT {
     @Test
     public void test() throws Exception {
-        assumeJava9()
-                .debugLogging()
+        unpack().debugLogging()
                 .executeTest()
                 .assertTestSuiteResults(1, 0, 0, 0)
                 .assertThatLogLine(containsString("Unsupported class file major version"), is(0))

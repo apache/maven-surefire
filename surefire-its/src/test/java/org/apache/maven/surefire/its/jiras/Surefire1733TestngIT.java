@@ -30,8 +30,7 @@ import static org.hamcrest.Matchers.is;
 public class Surefire1733TestngIT extends AbstractJava9PlusIT {
     @Test
     public void test() throws Exception {
-        assumeJava9()
-                .debugLogging()
+        unpack().debugLogging()
                 .executeVerify()
                 .assertTestSuiteResults(1, 0, 0, 0)
                 .assertIntegrationTestSuiteResults(1, 0, 0, 0)

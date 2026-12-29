@@ -27,7 +27,7 @@ import org.junit.jupiter.api.Test;
 public class Surefire2190JUnit4IT extends AbstractJava9PlusIT {
     @Test
     public void test() throws Exception {
-        assumeJava9().debugLogging().executeVerify().assertTestSuiteResults(4, 0, 0, 0);
+        unpack().debugLogging().executeVerify().assertTestSuiteResults(4, 0, 0, 0);
     }
 
     @Override

@@ -46,8 +46,7 @@ public class Surefire2151ToolchainForkDiscoveryIT extends AbstractJava9PlusIT {
      */
     @Test
     public void forkCountGreaterThanOneWithToolchainRunsAllTests() {
-        assumeJava9()
-                .setForkJvm()
+        unpack().setForkJvm()
                 .forkCount(2)
                 .reuseForks(true)
                 .activateProfile("use-toolchains")
@@ -62,8 +61,7 @@ public class Surefire2151ToolchainForkDiscoveryIT extends AbstractJava9PlusIT {
      */
     @Test
     public void reuseForksFalseWithToolchainRunsAllTests() {
-        assumeJava9()
-                .setForkJvm()
+        unpack().setForkJvm()
                 .activateProfile("use-toolchains")
                 .activateProfile("reuse-forks-false")
                 .addGoal("--toolchains")
@@ -84,7 +82,7 @@ public class Surefire2151ToolchainForkDiscoveryIT extends AbstractJava9PlusIT {
                 jdkHome != null && !jdkHome.isEmpty(),
                 "set -D" + TOOLCHAIN_JDK_HOME_PROPERTY + " to a JDK newer than the running JVM to run this test");
 
-        SurefireLauncher launcher = assumeJava9();
+        SurefireLauncher launcher = unpack();
         File toolchainsFile = writeToolchainsFile(launcher.getUnpackedAt(), jdkHome);
 
         launcher.setForkJvm()

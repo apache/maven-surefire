@@ -34,7 +34,7 @@ public class Surefire1534ReuseForksFalseWithJavaModuleIT extends AbstractJava9Pl
     @Test
     public void testExecuteWithReuseForksFalseWithJavaModule() {
         OutputValidator validator =
-                assumeJava9().setForkJvm().reuseForks(false).forkCount(1).executeTest();
+                unpack().setForkJvm().reuseForks(false).forkCount(1).executeTest();
 
         validator.assertTestSuiteResults(2, 0, 0, 0);
         validator.verifyErrorFreeLog();
@@ -49,8 +49,7 @@ public class Surefire1534ReuseForksFalseWithJavaModuleIT extends AbstractJava9Pl
 
     @Test
     public void testExecuteWithReuseForksFalseWithJavaModuleWithFilter() {
-        OutputValidator validator = assumeJava9()
-                .setForkJvm()
+        OutputValidator validator = unpack().setForkJvm()
                 .reuseForks(false)
                 .forkCount(1)
                 .setTestToRun("MainTest")
@@ -69,7 +68,7 @@ public class Surefire1534ReuseForksFalseWithJavaModuleIT extends AbstractJava9Pl
 
     @Test
     public void testExecuteWithZeroForkCountWithJavaModule() {
-        OutputValidator validator = assumeJava9().forkCount(0).executeTest();
+        OutputValidator validator = unpack().forkCount(0).executeTest();
 
         validator.assertTestSuiteResults(2, 0, 0, 0);
         validator.verifyErrorFreeLog();
