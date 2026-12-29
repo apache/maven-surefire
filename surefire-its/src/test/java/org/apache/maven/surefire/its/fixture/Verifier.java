@@ -247,8 +247,20 @@ public class Verifier {
                 }
                 builder.environmentVariables(env);
                 builder.jvmArguments(FORKED_STDIO_ENCODING_ARGUMENTS);
-            } else if (!environmentVariables.isEmpty()) {
-                builder.environmentVariables(environmentVariables);
+            } else {
+                // Maven 4 writes its log through a JLine terminal, which is encoded with `stdout.encoding`
+                // (e.g. Cp1252 on Windows when the output is redirected) unless the JLine-specific properties
+                // are set. Make it use the same charset as the PrintStream of EmbeddedMavenExecutor, which is
+                // the charset expected by TranscodingOutputStream. The properties are set during the build only.
+                builder.jvmSystemProperty(
+                        "org.jline.terminal.stdout.encoding",
+                        Charset.defaultCharset().name());
+                builder.jvmSystemProperty(
+                        "org.jline.terminal.stderr.encoding",
+                        Charset.defaultCharset().name());
+                if (!environmentVariables.isEmpty()) {
+                    builder.environmentVariables(environmentVariables);
+                }
             }
             ExecutorRequest request = builder.build();
 
