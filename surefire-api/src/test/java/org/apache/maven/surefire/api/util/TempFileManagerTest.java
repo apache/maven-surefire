@@ -21,6 +21,9 @@ package org.apache.maven.surefire.api.util;
 import java.io.File;
 import java.io.IOException;
 import java.lang.reflect.Field;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
 
@@ -31,6 +34,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * Unit test for the surefire temp file manager.
@@ -80,6 +84,36 @@ public class TempFileManagerTest {
         tfm.deleteAll();
         assertThat(tempFile).doesNotExist();
         assertThat(tfm.getTempDir()).doesNotExist();
+    }
+
+    @Test
+    public void testNameTakenByDanglingLink() throws Exception {
+        TempFileManager tfm =
+                TempFileManager.instance(TempFileManagerTest.class.getSimpleName() + new Random().nextLong());
+        String first = tfm.createTempFile("prefix", ".tmp").getName();
+        int separator = first.lastIndexOf('_') + 1;
+        int id = Integer.parseInt(first.substring(separator, first.length() - ".tmp".length()));
+        Path directory = tfm.getTempDir().toPath();
+        Path target = directory.resolve("missing");
+        // other tests in this JVM can take an id too, so cover more than the next one
+        List<Path> links = new ArrayList<>();
+        try {
+            for (int i = 1; i <= 5; i++) {
+                links.add(Files.createSymbolicLink(
+                        directory.resolve(first.substring(0, separator) + (id + i) + ".tmp"), target));
+            }
+        } catch (IOException | UnsupportedOperationException e) {
+            assumeTrue(false, "symbolic links not supported: " + e);
+        }
+
+        File second = tfm.createTempFile("prefix", ".tmp");
+
+        assertFalse(Files.isSymbolicLink(second.toPath()));
+        assertThat(second).isFile();
+        for (Path link : links) {
+            Files.delete(link);
+        }
+        tfm.deleteAll();
     }
 
     @Test
