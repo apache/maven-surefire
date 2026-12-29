@@ -23,6 +23,8 @@ import org.apache.maven.surefire.its.fixture.SurefireJUnit4IntegrationTestCase;
 import org.apache.maven.surefire.its.fixture.SurefireLauncher;
 import org.junit.jupiter.api.Test;
 
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
+
 /**
  * SUREFIRE-569 Add support for scanning Dependencies for TestClasses
  *
@@ -32,6 +34,9 @@ public class Surefire569RunTestFromDependencyJarsIT extends SurefireJUnit4Integr
 
     @Test
     public void shouldScanAndRunTestsInDependencyJars() throws Exception {
+        // rc-7 can't build the consumer POM when it-parent is only reachable through relativePath,
+        // see https://github.com/apache/maven/issues/14385
+        assumeFalse("4.0.0-rc-7".equals(System.getProperty("maven.version")), "broken on Maven 4.0.0-rc-7");
         SurefireLauncher launcher = unpack("surefire-569-RunTestFromDependencyJars");
         launcher.addGoal("test").addGoal("install");
         launcher.executeCurrentGoals();

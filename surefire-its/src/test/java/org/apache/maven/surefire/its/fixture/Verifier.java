@@ -21,11 +21,20 @@ package org.apache.maven.surefire.its.fixture;
 import java.io.File;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.io.OutputStreamWriter;
+import java.io.Writer;
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
 import java.nio.charset.Charset;
+import java.nio.charset.CharsetDecoder;
+import java.nio.charset.CoderResult;
+import java.nio.charset.CodingErrorAction;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -51,6 +60,32 @@ public class Verifier {
 
     private static final String CLEAN_CLI_ARGUMENT = "org.apache.maven.plugins:maven-clean-plugin:clean";
 
+    /**
+     * The log file is always UTF-8, whatever the platform encoding and however Maven is run. Writing:
+     * <ul>
+     *     <li>Forked: the child JVM encodes {@code System.out}/{@code System.err} with
+     *     {@link #FORKED_STDIO_ENCODING_ARGUMENTS} instead of its default, the OS {@code native.encoding}
+     *     (e.g. {@code Cp1252} on a German Windows), which since JDK 18 (JEP 400) also differs from
+     *     {@code file.encoding}.</li>
+     *     <li>Embedded: {@code EmbeddedMavenExecutor} wraps the sink in a {@code PrintStream} without a charset,
+     *     i.e. {@link Charset#defaultCharset()}, which is not UTF-8 on Windows before JDK 18. Its bytes are
+     *     re-encoded by a {@link TranscodingOutputStream} then.</li>
+     * </ul>
+     */
+    static final Charset LOG_CHARSET = StandardCharsets.UTF_8;
+
+    /**
+     * JVM arguments of a forked Maven that make it write its console in {@link #LOG_CHARSET}:
+     * {@code stdout.encoding}/{@code stderr.encoding} are read since JDK 19, {@code sun.stdout.encoding}/
+     * {@code sun.stderr.encoding} before. They change only how the console is encoded, not
+     * {@code file.encoding}, so the build under test still sees the platform default charset.
+     */
+    private static final List<String> FORKED_STDIO_ENCODING_ARGUMENTS = Collections.unmodifiableList(Arrays.asList(
+            "-Dstdout.encoding=" + LOG_CHARSET.name(),
+            "-Dstderr.encoding=" + LOG_CHARSET.name(),
+            "-Dsun.stdout.encoding=" + LOG_CHARSET.name(),
+            "-Dsun.stderr.encoding=" + LOG_CHARSET.name()));
+
     private static final Path MAVEN_HOME = Paths.get(System.getProperty("maven.home"));
 
     private static final EmbeddedMavenExecutor EMBEDDED_MAVEN_EXECUTOR = new EmbeddedMavenExecutor(MAVEN_HOME);
@@ -64,24 +99,6 @@ public class Verifier {
      */
     private static final ExecutorHelper EXECUTOR_HELPER =
             ExecutorHelper.forExecutors(ExecutorHelper.Mode.AUTO, EMBEDDED_MAVEN_EXECUTOR, FORKED_MAVEN_EXECUTOR);
-
-    /**
-     * System properties for writing the log of the Maven build with a specified encoding.
-     * The log may be written by two writers: the Maven logger, which writes through a JLine terminal encoded
-     * with {@code org.jline.terminal.stdout.encoding} or {@code stdout.encoding}, or {@code System.out},
-     * which is a {@code PrintStream} encoded with {@code stdout.encoding} in the forked executor.
-     * Since Java 18, the default charset is UTF-8 on all platforms. Therefore, on Windows,
-     * the two writers may use different encodings unless the encodings are specified explicitly.
-     *
-     * <p>The embedded executor sets these properties as JVM system properties during the build,
-     * while the forked executor passes them to the JVM of the Maven process.</p>
-     */
-    private static final String[] LOG_ENCODING_PROPERTIES = {
-        "org.jline.terminal.stdout.encoding",
-        "org.jline.terminal.stderr.encoding",
-        "stdout.encoding",
-        "stderr.encoding",
-    };
 
     private final String basedir;
 
@@ -200,26 +217,37 @@ public class Verifier {
             args.add(cliArgument.replace("${basedir}", basedir));
         }
 
-        ExecutorHelper.Mode mode = forkJvm == null
-                ? ExecutorHelper.Mode.AUTO
-                : (forkJvm ? ExecutorHelper.Mode.FORKED : ExecutorHelper.Mode.EMBEDDED);
+        // same rule as ExecutorHelper's AUTO mode: environment variables can only be passed to a forked Maven
+        boolean forked = forkJvm == null ? !environmentVariables.isEmpty() : forkJvm;
+        ExecutorHelper.Mode mode = forked ? ExecutorHelper.Mode.FORKED : ExecutorHelper.Mode.EMBEDDED;
 
         File logFile = new File(basedir, logFileName);
         ExecutorResult result;
-        // shared by both stdOut and stdErr below: the pump threads each close whatever stream they are given,
-        // and may write concurrently, so this sink must tolerate a double close and serialize writes.
-        try (IdempotentOutputStream sink = new IdempotentOutputStream(Files.newOutputStream(logFile.toPath()))) {
+        // The log is always written in UTF-8, see LOG_CHARSET. Shared by both stdOut and stdErr below: the pump
+        // threads each close whatever stream they are given, and may write concurrently, so this sink must
+        // tolerate a double close and serialize writes.
+        try (OutputStream file = Files.newOutputStream(logFile.toPath());
+                IdempotentOutputStream sink = new IdempotentOutputStream(
+                        forked || LOG_CHARSET.equals(Charset.defaultCharset())
+                                ? file
+                                : new TranscodingOutputStream(file, Charset.defaultCharset(), LOG_CHARSET))) {
             ExecutorRequest.Builder builder = ExecutorRequest.mavenBuilder()
                     .cwd(Paths.get(basedir))
                     .arguments(args)
                     .stdOut(sink)
                     .stdErr(sink);
-
-            String encoding = Charset.defaultCharset().name();
-            for (String property : LOG_ENCODING_PROPERTIES) {
-                builder.jvmSystemProperty(property, encoding);
-            }
-            if (!environmentVariables.isEmpty()) {
+            if (forked) {
+                // ForkedMavenExecutor appends the JVM arguments to the MAVEN_OPTS of the request's environment
+                // only and then overwrites the inherited MAVEN_OPTS with it, so carry the inherited value over
+                // unless the test sets MAVEN_OPTS itself
+                Map<String, String> env = new HashMap<>(environmentVariables);
+                String inheritedMavenOpts = System.getenv("MAVEN_OPTS");
+                if (!env.containsKey("MAVEN_OPTS") && inheritedMavenOpts != null) {
+                    env.put("MAVEN_OPTS", inheritedMavenOpts);
+                }
+                builder.environmentVariables(env);
+                builder.jvmArguments(FORKED_STDIO_ENCODING_ARGUMENTS);
+            } else if (!environmentVariables.isEmpty()) {
                 builder.environmentVariables(environmentVariables);
             }
             ExecutorRequest request = builder.build();
@@ -276,6 +304,74 @@ public class Verifier {
         }
     }
 
+    /**
+     * Re-encodes the bytes written to it from one charset to another, keeping an incomplete multi-byte sequence
+     * until its next byte arrives. Malformed or unmappable input becomes U+FFFD. Not thread-safe: wrap it in an
+     * {@link IdempotentOutputStream}.
+     */
+    static final class TranscodingOutputStream extends OutputStream {
+        private final CharsetDecoder decoder;
+        private final Writer writer;
+        private final CharBuffer chars = CharBuffer.allocate(8192);
+        private ByteBuffer pending = ByteBuffer.allocate(0);
+
+        TranscodingOutputStream(OutputStream delegate, Charset from, Charset to) {
+            decoder = from.newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPLACE)
+                    .onUnmappableCharacter(CodingErrorAction.REPLACE);
+            writer = new OutputStreamWriter(delegate, to);
+        }
+
+        @Override
+        public void write(int b) throws IOException {
+            write(new byte[] {(byte) b}, 0, 1);
+        }
+
+        @Override
+        public void write(byte[] b, int off, int len) throws IOException {
+            ByteBuffer in;
+            if (pending.hasRemaining()) {
+                in = ByteBuffer.allocate(pending.remaining() + len);
+                in.put(pending).put(b, off, len).flip();
+            } else {
+                in = ByteBuffer.wrap(b, off, len);
+            }
+            decode(in, false);
+            // copy the tail: the caller may reuse b
+            pending = ByteBuffer.allocate(in.remaining());
+            pending.put(in).flip();
+        }
+
+        private void decode(ByteBuffer in, boolean endOfInput) throws IOException {
+            CoderResult result;
+            do {
+                result = decoder.decode(in, chars, endOfInput);
+                drain();
+            } while (result.isOverflow());
+        }
+
+        private void drain() throws IOException {
+            chars.flip();
+            writer.write(chars.array(), chars.arrayOffset() + chars.position(), chars.remaining());
+            chars.clear();
+        }
+
+        @Override
+        public void flush() throws IOException {
+            writer.flush();
+        }
+
+        @Override
+        public void close() throws IOException {
+            decode(pending, true);
+            while (decoder.flush(chars).isOverflow()) {
+                drain();
+            }
+            drain();
+            writer.close();
+        }
+    }
+
     private static String join(List<String> args) {
         StringBuilder sb = new StringBuilder();
         for (String arg : args) {
@@ -287,9 +383,17 @@ public class Verifier {
         return sb.toString();
     }
 
+    /**
+     * Reads the log in {@link #LOG_CHARSET}, leniently: should a byte still not be UTF-8, it shows up as U+FFFD
+     * in the failing assertion instead of a {@code MalformedInputException} that hides the log.
+     */
+    private String readLog(File file) throws IOException {
+        return new String(Files.readAllBytes(file.toPath()), LOG_CHARSET);
+    }
+
     private String getLogContents() {
         try {
-            return new String(Files.readAllBytes(new File(basedir, logFileName).toPath()), Charset.defaultCharset());
+            return readLog(new File(basedir, logFileName));
         } catch (IOException e) {
             return "(Error reading log contents: " + e.getMessage() + ")";
         }
@@ -360,7 +464,7 @@ public class Verifier {
         File file = new File(basedir, filename);
         if (file.exists()) {
             try {
-                for (String line : Files.readAllLines(file.toPath(), Charset.defaultCharset())) {
+                for (String line : readLog(file).split("\\r?\\n|\\r")) {
                     String trimmed = line.trim();
                     if (!trimmed.startsWith("#") && !trimmed.isEmpty()) {
                         lines.add(trimmed);

@@ -38,6 +38,7 @@ import org.apache.maven.surefire.api.report.TestOutputReportEntry;
 import org.apache.maven.surefire.api.report.TestSetReportEntry;
 
 import static org.apache.maven.plugin.surefire.report.FileReporter.getReportFile;
+import static org.apache.maven.plugin.surefire.report.WrappedReportEntry.getReportSourceName;
 import static org.apache.maven.surefire.api.util.internal.StringUtils.NL;
 
 /**
@@ -220,7 +221,7 @@ public class ConsoleOutputFileReporter implements TestcycleConsoleOutputReceiver
     }
 
     private String getClassName(TestSetReportEntry reportEntry) {
-        return usePhrasedFileName ? reportEntry.getSourceText() : reportEntry.getSourceName();
+        return usePhrasedFileName ? getReportSourceName(reportEntry) : reportEntry.getSourceName();
     }
 
     private void closeLateStreams() {

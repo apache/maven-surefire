@@ -106,6 +106,13 @@ public class TestSetRunListener implements TestReportListener<TestOutputReportEn
      */
     private final Map<Long, String> classOfRunId = new HashMap<>();
 
+    /**
+     * The tests that started and got their result, by run id, until their class completes. Another result for the same
+     * test and run id without a new start, like a duplicate event, is ignored: it could turn a failure into a flake.
+     * A rerun starts the test again, which gives it new buffers, so its result is kept. Guarded by {@link #lock}.
+     */
+    private final Map<Long, String> finishedTests = new HashMap<>();
+
     @SuppressWarnings("checkstyle:parameternumber")
     public TestSetRunListener(
             StatelessTestsetInfoConsoleReportEventListener<WrappedReportEntry, TestSetStats> consoleReporter,
@@ -289,7 +296,10 @@ public class TestSetRunListener implements TestReportListener<TestOutputReportEn
             // taken under the lock, so a test starting now in another class can't get these buffers
             String className = classOf(report);
             output = className == null ? takeSharedOutput() : classOutput.remove(className);
-            classOfRunId.values().removeIf(c -> c.equals(className));
+            if (className != null) {
+                finishedTests.keySet().removeIf(id -> className.equals(classOfRunId.get(id)));
+                classOfRunId.values().removeIf(c -> c.equals(className));
+            }
         }
         final WrappedReportEntry wrap = wrapTestSet(report, output);
         TestSetStats testSetStats = getTestSetStats(report);
@@ -331,6 +341,9 @@ public class TestSetRunListener implements TestReportListener<TestOutputReportEn
     @Override
     public void testSucceeded(ReportEntry reportEntry) {
         WrappedReportEntry wrapped = wrap(reportEntry, SUCCESS);
+        if (wrapped == null) {
+            return;
+        }
         getTestSetStats(reportEntry).testSucceeded(wrapped);
         statisticsReporter.testSucceeded(reportEntry);
         commit(wrapped);
@@ -339,6 +352,9 @@ public class TestSetRunListener implements TestReportListener<TestOutputReportEn
     @Override
     public void testError(ReportEntry reportEntry) {
         WrappedReportEntry wrapped = wrap(reportEntry, ERROR);
+        if (wrapped == null) {
+            return;
+        }
         getTestSetStats(reportEntry).testError(wrapped);
         statisticsReporter.testError(reportEntry);
         commit(wrapped);
@@ -347,6 +363,9 @@ public class TestSetRunListener implements TestReportListener<TestOutputReportEn
     @Override
     public void testFailed(ReportEntry reportEntry) {
         WrappedReportEntry wrapped = wrap(reportEntry, FAILURE);
+        if (wrapped == null) {
+            return;
+        }
         getTestSetStats(reportEntry).testFailure(wrapped);
         statisticsReporter.testFailed(reportEntry);
         commit(wrapped);
@@ -359,6 +378,9 @@ public class TestSetRunListener implements TestReportListener<TestOutputReportEn
     @Override
     public void testSkipped(ReportEntry reportEntry) {
         WrappedReportEntry wrapped = wrap(reportEntry, SKIPPED);
+        if (wrapped == null) {
+            return;
+        }
         getTestSetStats(reportEntry).testSkipped(wrapped);
         statisticsReporter.testSkipped(reportEntry);
         commit(wrapped);
@@ -374,6 +396,9 @@ public class TestSetRunListener implements TestReportListener<TestOutputReportEn
         testSkipped(report);
     }
 
+    /**
+     * Wraps a result, or returns {@code null} for another result of a test that already got one since it started.
+     */
     private WrappedReportEntry wrap(ReportEntry other, ReportEntryType reportEntryType) {
         int estimatedElapsed = 0;
         // Skipped tests don't call testStart, and thus fallback on current time
@@ -387,20 +412,34 @@ public class TestSetRunListener implements TestReportListener<TestOutputReportEn
         }
 
         TestOutput testOutput = takeOutput(other);
+        if (testOutput == null) {
+            warning("Ignoring another result for " + testName(other) + ", which already has one");
+            return null;
+        }
         return new WrappedReportEntry(
                 other, reportEntryType, startTimestamp, estimatedElapsed, testOutput.stdOut, testOutput.stdErr);
     }
 
     /**
      * Takes the buffers of a finished test. A test that never started, like a skipped one, gets what its class
-     * printed until now.
+     * printed until now. Returns {@code null} if the test already got its result since it started: checking and
+     * taking under one lock keeps two results of one test, even at the same time, from both being counted.
      */
     private TestOutput takeOutput(ReportEntry report) {
         synchronized (lock) {
             Long testRunId = report.getTestRunId();
             TestOutput testOutput = testRunId == null ? null : runningTestsOutput.remove(testRunId);
             if (testOutput != null) {
+                // only tests of a known class are tracked, so that the class can forget them when it completes
+                if (classOfRunId.get(testRunId) != null) {
+                    finishedTests.put(testRunId, testName(report));
+                }
                 return testOutput;
+            }
+            // another test can share the run id, so it is a duplicate only if the reported test is the same as well
+            if (testRunId != null && testName(report).equals(finishedTests.get(testRunId))) {
+                // null means a duplicate to ignore: the buffers taken below are never null
+                return null;
             }
             String className = classOf(report);
             if (testRunId != null && className != null) {
@@ -409,6 +448,13 @@ public class TestSetRunListener implements TestReportListener<TestOutputReportEn
             }
             return takeClassOutput(className);
         }
+    }
+
+    /**
+     * The name the rerun history groups results by, together with the run id, like {@link TestMethodKey}.
+     */
+    private static String testName(ReportEntry report) {
+        return report.getSourceName() + "." + report.getName();
     }
 
     /**

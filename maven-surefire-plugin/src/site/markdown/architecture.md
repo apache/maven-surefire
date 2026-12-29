@@ -444,7 +444,7 @@ Since 3.6.0, test filtering by groups, categories, or tags is handled by the JUn
 ### How it works
 
 1. Users configure `<groups>` and `<excludedGroups>` in the plugin configuration
-2. For **JUnit 4**: tests are matched against their `@Category` annotations, by fully qualified or simple class name
+2. For **JUnit 4**: tests are matched against their `@Category` annotations, by fully qualified or simple class name; a category also matches the categories it extends
 3. For **TestNG**: the groups are handed to the TestNG Engine as `testng.groups` and `testng.excludedGroups`, and TestNG matches them itself, regular expressions included
 4. For **JUnit 5/6** and all other engines: `@Tag` annotations are matched with the JUnit Platform's native **tag expression** syntax
 

@@ -1701,20 +1701,156 @@ public class ForkClientTest {
         assertThat(client.hadTimeout()).isTrue();
     }
 
+    @Test
+    public void forkWithoutTestSetTimesOutFromItsLaunch() {
+        NotifiableTestStream stream = mock(NotifiableTestStream.class);
+        ForkClient client = new ForkClient(mock(DefaultReporterFactory.class), stream, 1);
+        long launchedAt = System.currentTimeMillis();
+        client.forkStarted(launchedAt);
+
+        client.tryToTimeout(launchedAt + 999L, 1, Runnable::run);
+        verifyNoInteractions(stream);
+        assertThat(client.hadTimeout()).isFalse();
+
+        client.tryToTimeout(launchedAt + 1000L, 1, Runnable::run);
+        verify(stream).shutdown(Shutdown.KILL);
+        assertThat(client.hadTimeout()).isTrue();
+    }
+
+    @Test
+    public void firstTestSetRestartsTheTimeoutClock() {
+        NotifiableTestStream stream = mock(NotifiableTestStream.class);
+        ForkClient client = startedForkClient(stream, 1);
+        // launched long ago, but the test set has just started
+        client.forkStarted(System.currentTimeMillis() - 5000L);
+
+        client.tryToTimeout(System.currentTimeMillis(), 1, Runnable::run);
+
+        verifyNoInteractions(stream);
+        assertThat(client.hadTimeout()).isFalse();
+    }
+
+    @Test
+    public void testSetStartingAfterTimeoutKeepsTheTimeout() {
+        NotifiableTestStream stream = mock(NotifiableTestStream.class);
+        ForkClient client = new ForkClient(mockReporterFactory(), stream, 1);
+        long launchedAt = System.currentTimeMillis();
+        client.forkStarted(launchedAt);
+
+        client.tryToTimeout(launchedAt + 1000L, 1, Runnable::run);
+        // the test set event was already on its way when the fork was killed
+        client.handleEvent(new TestsetStartingEvent(mockTestSetEntry()));
+        client.tryToTimeout(launchedAt + 2000L, 1, Runnable::run);
+
+        verify(stream).shutdown(Shutdown.KILL);
+        verifyNoMoreInteractions(stream);
+        assertThat(client.hadTimeout()).isTrue();
+    }
+
+    @Test
+    public void killIsSentAgainWhileTheTimedOutForkKeepsRunning() {
+        NotifiableTestStream stream = mock(NotifiableTestStream.class);
+        AtomicInteger listenerCalls = new AtomicInteger();
+        ForkClient client = new ForkClient(mock(DefaultReporterFactory.class), stream, 1);
+        client.setTimeoutDetectedListener(listenerCalls::incrementAndGet);
+        long launchedAt = System.currentTimeMillis();
+        client.forkStarted(launchedAt);
+
+        client.tryToTimeout(launchedAt + 1000L, 1, Runnable::run);
+        verify(stream).shutdown(Shutdown.KILL);
+
+        // a fork that is still starting up drops a kill it gets before it listens for it
+        client.tryToTimeout(launchedAt + 5999L, 1, Runnable::run);
+        verify(stream).shutdown(Shutdown.KILL);
+
+        client.tryToTimeout(launchedAt + 6000L, 1, Runnable::run);
+        verify(stream, times(2)).shutdown(Shutdown.KILL);
+
+        client.tryToTimeout(launchedAt + 11000L, 1, Runnable::run);
+        verify(stream, times(3)).shutdown(Shutdown.KILL);
+
+        assertThat(listenerCalls).hasValue(1);
+        assertThat(client.hadTimeout()).isTrue();
+    }
+
+    @Test
+    public void killIsNotSentAgainBeforeTheTimeoutListenerHasFinished() throws Exception {
+        NotifiableTestStream stream = mock(NotifiableTestStream.class);
+        ForkClient client = startedForkClient(stream, 1);
+        CountDownLatch dumping = new CountDownLatch(1);
+        CountDownLatch dumpDone = new CountDownLatch(1);
+        client.setTimeoutDetectedListener(() -> {
+            dumping.countDown();
+            try {
+                dumpDone.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            long now = System.currentTimeMillis();
+            client.tryToTimeout(now + 1000L, 1, executor);
+            assertThat(dumping.await(5L, TimeUnit.SECONDS)).isTrue();
+
+            // the thread dump of the fork is still being taken, so the fork must stay alive
+            client.tryToTimeout(now + 60000L, 1, executor);
+            verify(stream, never()).shutdown(Shutdown.KILL);
+
+            dumpDone.countDown();
+            verify(stream, timeout(5000L)).shutdown(Shutdown.KILL);
+        } finally {
+            dumpDone.countDown();
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    public void killIsNotSentAgainAfterTheForkSaidGoodbye() {
+        NotifiableTestStream stream = mock(NotifiableTestStream.class);
+        ForkClient client = startedForkClient(stream, 1);
+        long now = System.currentTimeMillis();
+
+        client.tryToTimeout(now + 1000L, 1, Runnable::run);
+        client.handleEvent(new ControlByeEvent());
+        client.tryToTimeout(now + 60000L, 1, Runnable::run);
+
+        verify(stream).shutdown(Shutdown.KILL);
+        verify(stream).acknowledgeByeEventReceived();
+        verifyNoMoreInteractions(stream);
+    }
+
+    @Test
+    public void forkThatIsNotStartedDoesNotTimeOut() {
+        NotifiableTestStream stream = mock(NotifiableTestStream.class);
+        ForkClient client = new ForkClient(mock(DefaultReporterFactory.class), stream, 1);
+
+        client.tryToTimeout(System.currentTimeMillis() + 1000L, 1, Runnable::run);
+
+        verifyNoInteractions(stream);
+        assertThat(client.hadTimeout()).isFalse();
+    }
+
     private static ForkClient startedForkClient(NotifiableTestStream stream, int forkNumber) {
+        ForkClient client = new ForkClient(mockReporterFactory(), stream, forkNumber);
+        client.handleEvent(new TestsetStartingEvent(mockTestSetEntry()));
+        return client;
+    }
+
+    private static DefaultReporterFactory mockReporterFactory() {
         DefaultReporterFactory factory = mock(DefaultReporterFactory.class);
         when(factory.getReportsDirectory()).thenReturn(new File("."));
         when(factory.createTestReportListener()).thenReturn(new MockReporter());
+        return factory;
+    }
 
+    private static TestSetReportEntry mockTestSetEntry() {
         TestSetReportEntry reportEntry = mock(TestSetReportEntry.class);
         when(reportEntry.getRunMode()).thenReturn(NORMAL_RUN);
         when(reportEntry.getTestRunId()).thenReturn(1L);
         when(reportEntry.getElapsed()).thenReturn(ELAPSED_TIME);
         when(reportEntry.getName()).thenReturn("my test");
         when(reportEntry.getSourceName()).thenReturn("pkg.MyTest");
-
-        ForkClient client = new ForkClient(factory, stream, forkNumber);
-        client.handleEvent(new TestsetStartingEvent(reportEntry));
-        return client;
+        return reportEntry;
     }
 }

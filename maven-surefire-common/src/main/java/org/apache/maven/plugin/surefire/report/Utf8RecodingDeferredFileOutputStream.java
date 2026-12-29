@@ -18,9 +18,12 @@
  */
 package org.apache.maven.plugin.surefire.report;
 
+import java.io.FileInputStream;
 import java.io.IOException;
-import java.io.OutputStream;
+import java.io.InputStreamReader;
 import java.io.RandomAccessFile;
+import java.io.Reader;
+import java.io.StringReader;
 import java.io.UncheckedIOException;
 import java.lang.ref.SoftReference;
 import java.nio.Buffer;
@@ -30,7 +33,6 @@ import java.nio.file.Path;
 import org.apache.maven.surefire.api.util.SureFireFileManager;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
-import static java.nio.file.Files.notExists;
 import static java.nio.file.Files.size;
 import static java.util.Objects.requireNonNull;
 import static org.apache.maven.surefire.api.util.internal.StringUtils.NL;
@@ -39,7 +41,7 @@ import static org.apache.maven.surefire.api.util.internal.StringUtils.NL;
  * A deferred file output stream decorator that encodes the string from the VM to UTF-8.
  * <br>
  * The deferred file is temporary file, and it is created at the first {@link #write(String, boolean, String) write}.
- * The {@link #writeTo(OutputStream) reads} can be called anytime.
+ * The {@link #openReader() reads} can be called anytime.
  * It is highly recommended to {@link #commit() commit} the cache which would close the file stream
  * and subsequent reads may continue.
  * The {@link #free()} method would commit and delete the deferred file.
@@ -128,30 +130,12 @@ final class Utf8RecodingDeferredFileOutputStream {
         }
     }
 
-    @SuppressWarnings("checkstyle:innerassignment")
-    public synchronized void writeTo(OutputStream out) throws IOException {
-        if (file != null && notExists(file)) {
-            storage = null;
-        }
-
-        if ((storage == null && file != null)
-                || (storage != null && !storage.getChannel().isOpen())) {
-            storage = new RandomAccessFile(file.toFile(), "rw");
-        }
-
-        if (storage != null) {
-            sync();
-            final long currentFilePosition = storage.getFilePointer();
-            storage.seek(0L);
-            try {
-                byte[] buffer = new byte[CACHE_SIZE];
-                for (int readCount; (readCount = storage.read(buffer)) != -1; ) {
-                    out.write(buffer, 0, readCount);
-                }
-            } finally {
-                storage.seek(currentFilePosition);
-            }
-        }
+    /**
+     * @return the text written so far, to be closed by the caller
+     */
+    public synchronized Reader openReader() throws IOException {
+        sync();
+        return file == null ? new StringReader("") : new InputStreamReader(new FileInputStream(file.toFile()), UTF_8);
     }
 
     public synchronized void commit() {

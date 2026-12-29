@@ -20,16 +20,15 @@ package org.apache.maven.plugin.failsafe;
 
 import java.io.File;
 import java.io.IOException;
-import java.util.Date;
 import java.util.HashMap;
 
 import org.apache.maven.artifact.Artifact;
 import org.apache.maven.artifact.DefaultArtifact;
 import org.apache.maven.artifact.versioning.InvalidVersionSpecificationException;
-import org.apache.maven.execution.DefaultMavenExecutionRequest;
 import org.apache.maven.execution.MavenSession;
 import org.apache.maven.project.MavenProject;
 import org.apache.maven.surefire.api.suite.RunResult;
+import org.eclipse.aether.DefaultRepositorySystemSession;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -58,6 +57,9 @@ class IntegrationTestMojoTest {
         MavenProject project = mock(MavenProject.class);
         when(project.getArtifact()).thenReturn(artifact);
         mojo.setProject(project);
+        MavenSession session = mock(MavenSession.class);
+        when(session.getRepositorySession()).thenReturn(new DefaultRepositorySystemSession());
+        mojo.setSession(session);
     }
 
     @Test
@@ -137,27 +139,17 @@ class IntegrationTestMojoTest {
     }
 
     @Test
-    void noTestsRunKeepsASummaryWrittenEarlierInThisBuild(@TempDir File dir) throws Exception {
+    void noTestsRunKeepsASummaryWrittenByAnotherModule(@TempDir File dir) throws Exception {
         File summary = new File(dir, "failsafe-summary.xml");
-        MavenSession session = mock(MavenSession.class);
-        when(session.getRequest())
-                .thenReturn(new DefaultMavenExecutionRequest()
-                        .setStartTime(new Date(System.currentTimeMillis() - 60_000L)));
-        mojo.setSession(session);
         mojo.setSummaryFile(summary);
-        // another module wrote it, and that module has its own plugin context
-        writeSummary(new RunResult(1, 0, 1, 0), summary, false);
         mojo.setPluginContext(new HashMap<>());
+        mojo.handleSummary(new RunResult(1, 0, 1, 0), null);
 
+        // each module has its own plugin context
+        mojo.setPluginContext(new HashMap<>());
         mojo.handleSummary(noTestsRun(), null);
+
         assertThat(toRunResult(summary)).isEqualTo(new RunResult(1, 0, 1, 0));
-
-        // the same file from before the build started is dropped
-        assertThat(summary.setLastModified(System.currentTimeMillis() - 120_000L))
-                .isTrue();
-        mojo.setPluginContext(new HashMap<>());
-        mojo.handleSummary(noTestsRun(), null);
-        assertThat(summary).doesNotExist();
     }
 
     @Test

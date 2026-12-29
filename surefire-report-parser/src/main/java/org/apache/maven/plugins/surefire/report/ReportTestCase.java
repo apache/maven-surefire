@@ -22,8 +22,6 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
-import static org.apache.maven.plugins.surefire.report.TestSuiteXmlParser.isBlank;
-
 public final class ReportTestCase {
     private String fullClassName;
 
@@ -130,7 +128,7 @@ public final class ReportTestCase {
     }
 
     public ReportTestCase setFailure(String message, String type) {
-        hasFailure = !isBlank(type);
+        hasFailure = true;
         hasError = false;
         hasSkipped = false;
         return setFailureMessage(message).setFailureType(type);
@@ -138,7 +136,7 @@ public final class ReportTestCase {
 
     public ReportTestCase setError(String message, String type) {
         hasFailure = false;
-        hasError = !isBlank(type);
+        hasError = true;
         hasSkipped = false;
         return setFailureMessage(message).setFailureType(type);
     }
@@ -146,7 +144,7 @@ public final class ReportTestCase {
     public ReportTestCase setSkipped(String message) {
         hasFailure = false;
         hasError = false;
-        hasSkipped = !isBlank(message);
+        hasSkipped = true;
         return setFailureMessage(message).setFailureType("skipped");
     }
 

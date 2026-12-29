@@ -25,6 +25,7 @@ import static org.apache.maven.surefire.api.testset.ResolvedTest.Type.METHOD;
 import static org.apache.maven.surefire.api.testset.ResolvedTest.fromFullyQualifiedClass;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -72,6 +73,94 @@ public class ResolvedTestTest {
 
         classFileName = fromFullyQualifiedClass("my.package.MyTest.*");
         assertEquals("my/package/MyTest.*", classFileName);
+
+        classFileName = fromFullyQualifiedClass("dev.aspectj.*");
+        assertEquals("dev/aspectj/*", classFileName);
+
+        classFileName = fromFullyQualifiedClass("dev.*");
+        assertEquals("dev/*", classFileName);
+
+        classFileName = fromFullyQualifiedClass("dev.aspectj.**.*");
+        assertEquals("dev/aspectj/**/*", classFileName);
+
+        classFileName = fromFullyQualifiedClass("**.*");
+        assertEquals("**.*", classFileName);
+    }
+
+    @Test
+    public void testPackageWildcardMatchesAllClassesInPackage() {
+        ResolvedTest test = new ResolvedTest(CLASS, "dev.aspectj.*", false);
+        assertTrue(test.matchAsInclusive("dev/aspectj/MyTest.class", null));
+        assertTrue(test.matchAsInclusive("dev/aspectj/OtherTest.class", null));
+        assertFalse(test.matchAsInclusive("dev/aspectj/sub/NestedTest.class", null));
+        assertFalse(test.matchAsInclusive("dev/aspectjx/MyTest.class", null));
+        assertFalse(test.matchAsInclusive("other/MyTest.class", null));
+    }
+
+    @Test
+    public void testSingleSegmentPackageWildcardMatchesClassesInThatPackage() {
+        ResolvedTest test = new ResolvedTest(CLASS, "dev.*", false);
+        assertTrue(test.matchAsInclusive("dev/MyTest.class", null));
+        assertFalse(test.matchAsInclusive("dev/sub/NestedTest.class", null));
+        assertFalse(test.matchAsInclusive("devx/MyTest.class", null));
+        assertFalse(test.matchAsInclusive("other/MyTest.class", null));
+    }
+
+    @Test
+    public void testSlashAuthoredPackageWildcardDoesNotGetLegacyClassFallback() {
+        // A pattern the caller already wrote with a slash, e.g. "dev/aspectj/*", is unambiguous: there is
+        // no dot-notation to disambiguate, so it must not also match the legacy single-class-file
+        // interpretation that only applies to a dotted wildcard like "dev.aspectj.*".
+        ResolvedTest test = new ResolvedTest(CLASS, "dev/aspectj/*", false);
+        assertTrue(test.matchAsInclusive("dev/aspectj/MyTest.class", null));
+        assertFalse(test.matchAsInclusive("dev/aspectj.class", null));
+    }
+
+    @Test
+    public void testDottedAndSlashPackageWildcardsAreNotEqual() {
+        ResolvedTest dotted = new ResolvedTest(CLASS, "dev.aspectj.*", false);
+        ResolvedTest slash = new ResolvedTest(CLASS, "dev/aspectj/*", false);
+        assertNotEquals(dotted, slash);
+        assertNotEquals(slash, dotted);
+        assertEquals(dotted, new ResolvedTest(CLASS, "dev.aspectj.*", false));
+        assertEquals(dotted.hashCode(), new ResolvedTest(CLASS, "dev.aspectj.*", false).hashCode());
+    }
+
+    @Test
+    public void testFileNamePatternIsNotPackageWildcard() {
+        assertEquals("test*.*", fromFullyQualifiedClass("test*.*"));
+        assertEquals("tes?.*", fromFullyQualifiedClass("tes?.*"));
+        assertEquals("com\\foo\\*.*", fromFullyQualifiedClass("com\\foo\\*.*"));
+        assertEquals(".*", fromFullyQualifiedClass(".*"));
+
+        ResolvedTest test = new ResolvedTest(CLASS, "test*.*", false);
+        assertTrue(test.matchAsExclusive("org/acme/testLowerTest.class", null));
+        assertFalse(test.matchAsExclusive("org/acme/testing/AlphaTest.class", null));
+    }
+
+    @Test
+    public void testPackageWildcardWithCaselessName() {
+        assertEquals("com/example/_123name/*", fromFullyQualifiedClass("com.example._123name.*"));
+        // Georgian letters, lowercase only since JDK 11
+        assertEquals("com/example/\u10e2\u10d4/*", fromFullyQualifiedClass("com.example.\u10e2\u10d4.*"));
+    }
+
+    @Test
+    public void testLowercaseClassWildcardWithMethodStillMatchesTheClassItself() {
+        ResolvedTest test = new ResolvedTest("org.example.lowerTest.*", "testOk", false);
+        assertTrue(test.matchAsInclusive("org/example/lowerTest.class", "testOk"));
+        assertFalse(test.matchAsInclusive("org/example/lowerTest.class", "testOther"));
+    }
+
+    @Test
+    public void testClassWildcardWithLowercaseNameStillMatchesTheClassItself() {
+        // "org.example.lowerTest.*" looks like a package wildcard by the naming convention used to
+        // resolve the dot-notation ambiguity, but a pre-existing class named "lowerTest" must still
+        // match itself: the package interpretation is additional, not a replacement.
+        ResolvedTest test = new ResolvedTest(CLASS, "org.example.lowerTest.*", false);
+        assertTrue(test.matchAsInclusive("org/example/lowerTest.class", null));
+        assertTrue(test.matchAsInclusive("org/example/lowerTest/NestedInPackage.class", null));
+        assertFalse(test.matchAsInclusive("org/example/other.class", null));
     }
 
     @Test

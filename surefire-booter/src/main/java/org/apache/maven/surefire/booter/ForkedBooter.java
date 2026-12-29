@@ -31,7 +31,10 @@ import java.security.AccessControlException;
 import java.security.AccessController;
 import java.security.PrivilegedAction;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.Semaphore;
@@ -51,6 +54,7 @@ import org.apache.maven.surefire.api.fork.ForkNodeArguments;
 import org.apache.maven.surefire.api.provider.CommandListener;
 import org.apache.maven.surefire.api.provider.ProviderParameters;
 import org.apache.maven.surefire.api.provider.SurefireProvider;
+import org.apache.maven.surefire.api.report.SafeThrowable;
 import org.apache.maven.surefire.api.report.StackTraceProvider;
 import org.apache.maven.surefire.api.testset.TestSetFailedException;
 import org.apache.maven.surefire.api.util.internal.ShutdownHookUtils;
@@ -191,8 +195,7 @@ public final class ForkedBooter {
         } catch (Throwable t) {
             Throwable e =
                     t instanceof InvocationTargetException ? ((InvocationTargetException) t).getTargetException() : t;
-            DumpErrorSingleton.getSingleton().dumpException(e);
-            logger.error(e.getLocalizedMessage(), e);
+            logFailure(logger, e);
         } finally {
             //noinspection ResultOfMethodCallIgnored
             Thread.interrupted();
@@ -204,6 +207,48 @@ public final class ForkedBooter {
 
             // process pipes are closed far here
             acknowledgedExit();
+        }
+    }
+
+    /**
+     * Tells Maven why the fork failed. This must always send something: if nothing arrives, the build passes with no
+     * tests run.
+     */
+    static void logFailure(ConsoleLogger logger, Throwable failure) {
+        String message = failure.getClass().getName();
+        try {
+            message = messageWithCauses(failure);
+            DumpErrorSingleton.getSingleton().dumpException(failure);
+            logger.error(message, failure);
+        } catch (Throwable t) {
+            // the exception can't be printed, for example because its own getMessage() throws
+            logger.error(message, new IllegalStateException(message));
+        }
+    }
+
+    /**
+     * The message of the failure followed by its causes, as the console shows no stack trace by default.
+     */
+    private static String messageWithCauses(Throwable failure) {
+        String localizedMessage = new SafeThrowable(failure).getLocalizedMessage();
+        StringBuilder message = new StringBuilder(localizedMessage == null ? describe(failure) : localizedMessage);
+        Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        seen.add(failure);
+        for (Throwable cause = failure.getCause(); cause != null && seen.add(cause); cause = cause.getCause()) {
+            String description = describe(cause);
+            // a wrapper often repeats its cause already
+            if (message.indexOf(description) < 0) {
+                message.append(": ").append(description);
+            }
+        }
+        return message.toString();
+    }
+
+    private static String describe(Throwable t) {
+        try {
+            return String.valueOf(t);
+        } catch (Throwable broken) {
+            return t.getClass().getName();
         }
     }
 

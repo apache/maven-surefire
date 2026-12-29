@@ -21,6 +21,7 @@ package org.apache.maven.plugin.surefire.report;
 import java.io.File;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.nio.file.Files;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -579,13 +580,46 @@ public class DefaultReporterFactoryTest {
                 new SurefireConsoleOutputReporter(),
                 new SurefireStatelessTestsetInfoReporter(),
                 new ReporterFactoryOptions());
-        reportConfig.getStatisticsReporter().testSetCompleted();
         ConsoleLogger logger = mock(ConsoleLogger.class);
+        reportConfig.getStatisticsReporter(logger).testSetCompleted();
         DefaultReporterFactory factory = new DefaultReporterFactory(reportConfig, logger);
 
         assertNotNull(factory.close());
 
         verify(logger).warning(startsWith("Could not write the run order statistics file"));
+    }
+
+    @Test
+    public void testMalformedStatisticsLineIsReportedToTheConsole(@TempDir File tempDir) throws Exception {
+        File statisticsFile = new File(tempDir, ".surefire-stats");
+        Files.write(statisticsFile.toPath(), "not a statistics line\n".getBytes(UTF_8));
+        StartupReportConfiguration reportConfig = new StartupReportConfiguration(
+                true,
+                true,
+                "PLAIN",
+                false,
+                new File(tempDir, "reports"),
+                false,
+                null,
+                statisticsFile,
+                true,
+                0,
+                null,
+                null,
+                false,
+                true,
+                true,
+                false,
+                new SurefireStatelessReporter(),
+                new SurefireConsoleOutputReporter(),
+                new SurefireStatelessTestsetInfoReporter(),
+                new ReporterFactoryOptions());
+        ConsoleLogger logger = mock(ConsoleLogger.class);
+        DefaultReporterFactory factory = new DefaultReporterFactory(reportConfig, logger);
+
+        factory.createTestReportListener();
+
+        verify(logger).warning("Skipping malformed line 1 of the run order statistics file " + statisticsFile);
     }
 
     static final class DummyTestReporter implements ConsoleLogger {
@@ -802,7 +836,7 @@ public class DefaultReporterFactoryTest {
         assertNotNull(reportConfig.getXmlReporter());
         assertNotNull(reportConfig.getConsoleOutputReporter());
         assertNotNull(reportConfig.getTestsetReporter());
-        assertNull(reportConfig.getStatisticsReporter());
+        assertNull(reportConfig.getStatisticsReporter(mock(ConsoleLogger.class)));
 
         DummyTestReporter reporter = new DummyTestReporter();
 

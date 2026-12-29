@@ -327,6 +327,15 @@ final class RunListenerAdapter implements TestExecutionListener, TestOutputRecei
     }
 
     /**
+     * The key of something that gets its run id from its reported name. A unique id in the default format can't
+     * start with {@code name:}, so a name, like the display name of a dynamic container, can't take the run id of a
+     * unique id.
+     */
+    private static String reportedNameKey(String methodName) {
+        return methodName == null ? null : "name:" + methodName;
+    }
+
+    /**
      * Tests and method containers, like a {@code @ParameterizedTest}, get their run id from their unique id.
      */
     private static boolean isIndexedByUniqueId(TestIdentifier testIdentifier) {
@@ -519,7 +528,7 @@ final class RunListenerAdapter implements TestExecutionListener, TestOutputRecei
         // skipped test: each invocation of an outer @ParameterizedClass has its own.
         boolean byUniqueId =
                 isIndexedByUniqueId(testIdentifier) || countedAsSkippedTest && isClassContainer(testIdentifier);
-        String testId = byUniqueId ? testIdentifier.getUniqueId() : methodName;
+        String testId = byUniqueId ? testIdentifier.getUniqueId() : reportedNameKey(methodName);
         return new SimpleReportEntry(
                 runMode,
                 classMethodIndexer.indexClassMethod(className, testId),

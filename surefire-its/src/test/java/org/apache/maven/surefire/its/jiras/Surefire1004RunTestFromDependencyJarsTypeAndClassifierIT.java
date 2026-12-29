@@ -26,6 +26,7 @@ import org.apache.maven.surefire.its.fixture.SurefireLauncher;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 /**
  *
@@ -34,6 +35,9 @@ public class Surefire1004RunTestFromDependencyJarsTypeAndClassifierIT extends Su
 
     @Test
     public void shouldScanAndRunTestsInDependencyJars() throws Exception {
+        // rc-7 can't build the consumer POM when it-parent is only reachable through relativePath,
+        // see https://github.com/apache/maven/issues/14385
+        assumeFalse("4.0.0-rc-7".equals(System.getProperty("maven.version")), "broken on Maven 4.0.0-rc-7");
         SurefireLauncher launcher = unpack("surefire-1004-RunTestFromDependencyJarsTypeAndClassifier");
         launcher.addGoal("test").addGoal("install");
         OutputValidator wholeExecValidator = launcher.executeCurrentGoals();

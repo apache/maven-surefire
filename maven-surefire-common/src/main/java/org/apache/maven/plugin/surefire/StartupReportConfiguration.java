@@ -32,6 +32,7 @@ import org.apache.maven.plugin.surefire.extensions.SurefireConsoleOutputReporter
 import org.apache.maven.plugin.surefire.extensions.SurefireStatelessReporter;
 import org.apache.maven.plugin.surefire.extensions.SurefireStatelessTestsetInfoReporter;
 import org.apache.maven.plugin.surefire.log.api.ConsoleLogger;
+import org.apache.maven.plugin.surefire.log.api.NullConsoleLogger;
 import org.apache.maven.plugin.surefire.report.TestSetStats;
 import org.apache.maven.plugin.surefire.report.WrappedReportEntry;
 import org.apache.maven.plugin.surefire.runorder.StatisticsReporter;
@@ -273,11 +274,19 @@ public final class StartupReportConfiguration {
         return consoleOutputReporter.isDisable() ? null : outputReport;
     }
 
-    public synchronized StatisticsReporter getStatisticsReporter() {
+    public synchronized StatisticsReporter getStatisticsReporter(ConsoleLogger consoleLogger) {
         if (statisticsReporter == null) {
-            statisticsReporter = requiresRunHistory ? new StatisticsReporter(statisticsFile) : null;
+            statisticsReporter = requiresRunHistory ? new StatisticsReporter(statisticsFile, consoleLogger) : null;
         }
         return statisticsReporter;
+    }
+
+    /**
+     * @deprecated use {@link #getStatisticsReporter(ConsoleLogger)}, which reports malformed lines of the file
+     */
+    @Deprecated
+    public StatisticsReporter getStatisticsReporter() {
+        return getStatisticsReporter(new NullConsoleLogger());
     }
 
     public File getStatisticsFile() {

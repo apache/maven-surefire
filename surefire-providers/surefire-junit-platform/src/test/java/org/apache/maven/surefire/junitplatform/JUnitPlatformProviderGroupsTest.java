@@ -18,6 +18,8 @@
  */
 package org.apache.maven.surefire.junitplatform;
 
+import java.net.URL;
+import java.net.URLClassLoader;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
@@ -106,6 +108,45 @@ public class JUnitPlatformProviderGroupsTest {
         JUnitPlatformProvider userVintage = provider(false, null, "SlowTests");
         assertFalse(isIncluded(userVintage, slow));
         assertTrue(isIncluded(userVintage, fast));
+    }
+
+    @Test
+    public void groupsMatchJUnit4SubCategories() {
+        // slowest is in SlowestTests, which extends SlowerTests, which implements SlowTests
+        assertTrue(isIncluded(provider(true, SlowTests.class.getName(), null), vintageTest("slowest")));
+        assertFalse(isIncluded(provider(true, null, SlowTests.class.getName()), vintageTest("slowest")));
+    }
+
+    @Test
+    public void groupsMatchJUnit4CategoriesByWholeName() {
+        assertTrue(isIncluded(provider(true, "Slow$Tests", null), vintageTest("dollar")));
+        assertFalse(isIncluded(provider(true, "Tests", null), vintageTest("dollar")));
+
+        // the same class name in a package whose name ends the same way is another category
+        String name = SlowTests.class.getName();
+        String inShorterPackage = name.substring(name.indexOf('.') + 1);
+        assertFalse(isIncluded(provider(true, inShorterPackage, null), vintageTest("slow")));
+        assertTrue(isIncluded(provider(true, null, inShorterPackage), vintageTest("slow")));
+    }
+
+    @Test
+    public void groupsDoNotMatchJUnit4ParentCategories() {
+        assertFalse(isIncluded(provider(true, SlowerTests.class.getName(), null), vintageTest("slow")));
+        assertTrue(isIncluded(provider(true, null, SlowerTests.class.getName()), vintageTest("slow")));
+    }
+
+    @Test
+    public void groupsMatchJUnit4CategoriesNextToAMissingClass() throws Exception {
+        // the class around the Marker category extends a class which isn't on the classpath
+        ClassLoader original = Thread.currentThread().getContextClassLoader();
+        try (URLClassLoader withoutMissingClass = new WithoutMissingClass(original)) {
+            Thread.currentThread().setContextClassLoader(withoutMissingClass);
+
+            assertTrue(isIncluded(provider(true, "Marker", null), vintageTest("marked")));
+            assertTrue(isIncluded(provider(true, null, "SlowTests"), vintageTest("marked")));
+        } finally {
+            Thread.currentThread().setContextClassLoader(original);
+        }
     }
 
     @Test
@@ -270,9 +311,63 @@ public class JUnitPlatformProviderGroupsTest {
 
     interface SlowTests {}
 
+    static class SlowerTests implements SlowTests {}
+
+    static class SlowestTests extends SlowerTests {}
+
+    static class MissingClass {}
+
+    static class MarkerHolder extends MissingClass {
+        interface Marker {}
+    }
+
+    interface MarkedTests extends MarkerHolder.Marker {}
+
+    /**
+     * Loads this test and its nested classes again, but can't find {@link MissingClass}.
+     */
+    private static class WithoutMissingClass extends URLClassLoader {
+        private static final String TEST_CLASS = JUnitPlatformProviderGroupsTest.class.getName();
+
+        WithoutMissingClass(ClassLoader parent) {
+            super(
+                    new URL[] {
+                        JUnitPlatformProviderGroupsTest.class
+                                .getProtectionDomain()
+                                .getCodeSource()
+                                .getLocation()
+                    },
+                    parent);
+        }
+
+        @Override
+        protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+            if (name.equals(TEST_CLASS + "$MissingClass")) {
+                throw new ClassNotFoundException(name);
+            }
+            if (!name.startsWith(TEST_CLASS)) {
+                return super.loadClass(name, resolve);
+            }
+            Class<?> loaded = findLoadedClass(name);
+            return loaded == null ? findClass(name) : loaded;
+        }
+    }
+
+    @SuppressWarnings("checkstyle:typename")
+    interface Slow$Tests {}
+
     static class CategorizedTestClass {
+        @Category(Slow$Tests.class)
+        public void dollar() {}
+
+        @Category(MarkedTests.class)
+        public void marked() {}
+
         @Category(SlowTests.class)
         public void slow() {}
+
+        @Category(SlowestTests.class)
+        public void slowest() {}
 
         public void fast() {}
     }
