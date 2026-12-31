@@ -1576,6 +1576,69 @@ public class JUnitPlatformProviderTest {
         testExecutionOfMatchingTestMethods(TestClass3.class, pattern, "prefix1Suffix1()", "prefix1Suffix2()");
     }
 
+    @Test
+    public void executesNestedTestsOfClassNamedWithoutMethodNextToClassNamedWithMethod() throws Exception {
+        // following is equivalent of adding '-Dtest=NestingTest,TestClass3#prefix1Suffix1'
+        TestExecutionSummary summary =
+                execute("*NestingTest,*TestClass3#prefix1Suffix1", NestingTest.class, TestClass3.class);
+
+        // level1test and level2test sit in nested classes of NestingTest, and pass
+        assertEquals(3, summary.getTestsFoundCount());
+        assertEquals(2, summary.getTestsSucceededCount());
+        assertThat(failedTestDisplayNames(summary)).containsOnly("prefix1Suffix1()");
+    }
+
+    @Test
+    public void doesNotExecuteNestedTestsOfClassNamedWithMethod() throws Exception {
+        TestExecutionSummary summary =
+                execute("*NestingTest#level1test,*TestClass3#prefix1Suffix1", NestingTest.class, TestClass3.class);
+
+        assertEquals(1, summary.getTestsFoundCount());
+        assertThat(failedTestDisplayNames(summary)).containsOnly("prefix1Suffix1()");
+    }
+
+    @Test
+    public void doesNotExecuteNestedTestsOfExcludedClassNextToClassNamedWithMethod() throws Exception {
+        TestExecutionSummary summary = execute(
+                "*NestingTest,!*NestingTest$Level1NestedTest,*TestClass3#prefix1Suffix1",
+                NestingTest.class,
+                TestClass3.class);
+
+        // Level2NestedTest sits in the excluded Level1NestedTest
+        assertEquals(1, summary.getTestsFoundCount());
+
+        summary = execute(
+                "*NestingTest,!*NestingTest$Level1NestedTest$Level2NestedTest,*TestClass3#prefix1Suffix1",
+                NestingTest.class,
+                TestClass3.class);
+
+        assertEquals(2, summary.getTestsFoundCount());
+    }
+
+    @Test
+    public void executesNestedTestsOfClassNamedWithoutMethodWhenOnlyAMethodIsExcluded() throws Exception {
+        // following is equivalent of adding '-Dtest=NestingTest,!NestingTest$Level1NestedTest#level1test'
+        TestExecutionSummary summary =
+                execute("*NestingTest,!*NestingTest$Level1NestedTest#level1test", NestingTest.class);
+
+        // level2test sits in a nested class of Level1NestedTest, it is not the excluded method
+        assertEquals(1, summary.getTestsFoundCount());
+        assertEquals(1, summary.getTestsSucceededCount());
+    }
+
+    private static TestExecutionSummary execute(String pattern, Class<?>... testClasses) throws Exception {
+        ProviderParameters providerParameters = providerParametersMock(new TestListResolver(pattern), testClasses);
+        TestPlanSummaryListener executionListener = new TestPlanSummaryListener();
+        List<LauncherSession> createdSessions = new ArrayList<>();
+        JUnitPlatformProvider provider = new JUnitPlatformProvider(
+                providerParameters, spyingLauncherSessionFactory(createdSessions, executionListener));
+
+        invokeProvider(provider, null);
+
+        assertEquals(1, executionListener.summaries.size());
+        return executionListener.summaries.get(0);
+    }
+
     private static void testExecutionOfMatchingTestMethods(
             Class<?> testClass, String pattern, String... expectedTestNames) throws Exception {
         TestListResolver testListResolver = new TestListResolver(pattern);
