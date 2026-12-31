@@ -53,7 +53,8 @@ mvn verify -pl surefire-booter -am -Dtest=ForkedBooterTest -Dsurefire.failIfNoSp
 mvn verify -pl surefire-booter -am -Dtest=ForkedBooterTest#testMethod -Dsurefire.failIfNoSpecifiedTests=false
 
 # Run a single integration test (-Dtest=none skips the unit tests of the upstream modules)
-mvn verify -pl surefire-its -am -Prun-its -Dit.test=JUnit447RedirectOutputIT -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false
+# (the ITs also use surefire-shadefire and the report plugin, which -am does not add)
+mvn verify -pl surefire-its,:surefire-shadefire,:maven-surefire-report-plugin -am -Prun-its -Dit.test=JUnit447RedirectOutputIT -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false
 
 # Format the code and run Checkstyle
 mvn spotless:apply
