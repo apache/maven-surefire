@@ -131,6 +131,18 @@ class LastFailedTestsResolverTest {
     }
 
     @Test
+    void ignoresTheReportOfASkippedClassThatRanSince() throws IOException {
+        report("pkg.FooTest", testCase("pkg.FooTest", "pkg.FooTest", "<skipped message=\"" + ForkStarter.NOT_STARTED + "\"/>"));
+        // usePhrasedFileName
+        report("Orders", passed("pkg.FooTest", "a"));
+        File skipped = new File(reportsDirectory, "TEST-pkg.FooTest.xml");
+        assertThat(skipped.setLastModified(skipped.lastModified() - 60_000L)).isTrue();
+
+        assertThat(resolve(singletonList("pkg.FooTest"), NO_FILTER).getSelection())
+                .isEqualTo(Selection.NOTHING);
+    }
+
+    @Test
     void trimsParameterizedNames() throws IOException {
         report(
                 "pkg.FooTest",

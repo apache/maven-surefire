@@ -133,11 +133,18 @@ public final class LastFailedTestsResolver {
         Set<String> unfinishedClasses = new TreeSet<>();
         // the class whose report holds a failed method, e.g. OrderTest for OrderTest$Create
         Map<String, String> reportClasses = new HashMap<>();
+        // with usePhrasedFileName, the report of a class that was not started has another name than its real one, so
+        // it is still there after the class ran again
+        Map<String, Long> newestReports = new HashMap<>();
+        for (ReportTestSuite suite : suites.keySet()) {
+            newestReports.merge(suite.getFullClassName(), suite.getLastModified(), Math::max);
+        }
         for (Map.Entry<ReportTestSuite, String> report : suites.entrySet()) {
             String reportClass = report.getValue();
             for (ReportTestCase testCase : report.getKey().getTestCases()) {
-                boolean notStarted =
-                        testCase.hasSkipped() && ForkStarter.NOT_STARTED.equals(testCase.getFailureMessage());
+                boolean notStarted = testCase.hasSkipped()
+                        && ForkStarter.NOT_STARTED.equals(testCase.getFailureMessage())
+                        && report.getKey().getLastModified() >= newestReports.get(testCase.getFullClassName());
                 if (!testCase.hasFailure() && !testCase.hasError() && !notStarted) {
                     continue;
                 }
