@@ -40,6 +40,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.jar.Attributes;
+import java.util.jar.JarEntry;
+import java.util.jar.JarOutputStream;
+import java.util.jar.Manifest;
 
 import org.apache.commons.io.FileUtils;
 import org.apache.maven.artifact.Artifact;
@@ -86,6 +90,9 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
+import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.ModuleVisitor;
+import org.objectweb.asm.Opcodes;
 import org.slf4j.Logger;
 
 import static java.io.File.separatorChar;
@@ -306,6 +313,86 @@ public class AbstractSurefireMojoTest {
 
         assertThat((boolean) invokeMethod(mojo, "existsModuleDescriptor", wrapper))
                 .isEqualTo(false);
+    }
+
+    @Test
+    public void shouldFindModuleDescriptorAtRootOfJar() throws Exception {
+        File jar = createJar(false, entry("module-info.class", "app.root"));
+
+        assertThat(findMainModuleName(jar, "17")).isEqualTo("app.root");
+    }
+
+    @Test
+    public void shouldFindVersionedModuleDescriptorOfMultiReleaseJar() throws Exception {
+        File jar = createJar(true, entry("META-INF/versions/9/module-info.class", "app.v9"));
+
+        assertThat(findMainModuleName(jar, "9")).isEqualTo("app.v9");
+        assertThat(findMainModuleName(jar, "17.0.2")).isEqualTo("app.v9");
+    }
+
+    @Test
+    public void shouldFindModuleDescriptorForJavaVersionRunningTests() throws Exception {
+        File jar = createJar(
+                true,
+                entry("META-INF/versions/11/module-info.class", "app.v11"),
+                entry("META-INF/versions/17/module-info.class", "app.v17"));
+
+        assertThat(findMainModuleName(jar, "1.8.0_402")).isNull();
+        assertThat(findMainModuleName(jar, "10.0.2")).isNull();
+        assertThat(findMainModuleName(jar, "11.0.2")).isEqualTo("app.v11");
+        assertThat(findMainModuleName(jar, "17.0.2")).isEqualTo("app.v17");
+    }
+
+    @Test
+    public void shouldIgnoreVersionedModuleDescriptorWithoutMultiReleaseAttribute() throws Exception {
+        File jar = createJar(false, entry("META-INF/versions/9/module-info.class", "app.v9"));
+
+        assertThat(findMainModuleName(jar, "17")).isNull();
+    }
+
+    private String findMainModuleName(File jar, String javaVersion) throws Exception {
+        Path jdkHome = Files.createTempDirectory(tempFolder, "jdk");
+        write(jdkHome.resolve("release"), singletonList("JAVA_VERSION=\"" + javaVersion + "\""));
+        AbstractSurefireMojo mojo = new Mojo();
+        setInternalState(mojo, "locationManager", new LocationManager());
+        mojo.setMainBuildPath(jar);
+        mojo.setTestClassesDirectory(
+                Files.createTempDirectory(tempFolder, "test").toFile());
+
+        ResolvePathResultWrapper wrapper = invokeMethod(mojo, "findModuleDescriptor", jdkHome.toFile());
+
+        assertThat(wrapper.isMainModuleDescriptor()).isTrue();
+        ResolvePathResult result = wrapper.getResolvePathResult();
+        return result == null ? null : result.getModuleDescriptor().name();
+    }
+
+    @SafeVarargs
+    private final File createJar(boolean multiRelease, Map.Entry<String, String>... moduleDescriptors)
+            throws IOException {
+        Manifest manifest = new Manifest();
+        manifest.getMainAttributes().put(Attributes.Name.MANIFEST_VERSION, "1.0");
+        if (multiRelease) {
+            manifest.getMainAttributes().putValue("Multi-Release", "true");
+        }
+        Path jar = Files.createTempFile(tempFolder, "app", ".jar");
+        try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(jar), manifest)) {
+            for (Map.Entry<String, String> moduleDescriptor : moduleDescriptors) {
+                out.putNextEntry(new JarEntry(moduleDescriptor.getKey()));
+                out.write(moduleInfo(moduleDescriptor.getValue()));
+                out.closeEntry();
+            }
+        }
+        return jar.toFile();
+    }
+
+    private static byte[] moduleInfo(String moduleName) {
+        ClassWriter classWriter = new ClassWriter(0);
+        classWriter.visit(Opcodes.V9, Opcodes.ACC_MODULE, "module-info", null, null, null);
+        ModuleVisitor module = classWriter.visitModule(moduleName, 0, null);
+        module.visitRequire("java.base", Opcodes.ACC_MANDATED, null);
+        module.visitEnd();
+        classWriter.visitEnd();
+        return classWriter.toByteArray();
     }
 
     @Test
