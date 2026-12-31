@@ -64,6 +64,7 @@ public class RunResult {
                 other.getErrors(),
                 other.getFailures(),
                 other.getSkipped(),
+                other.getFlakes(),
                 failure,
                 timeout);
     }
