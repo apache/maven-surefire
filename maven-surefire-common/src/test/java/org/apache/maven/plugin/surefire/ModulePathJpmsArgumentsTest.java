@@ -18,17 +18,26 @@
  */
 package org.apache.maven.plugin.surefire;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.jar.Attributes;
+import java.util.jar.JarOutputStream;
+import java.util.jar.Manifest;
 
+import org.apache.maven.plugin.surefire.log.PluginConsoleLogger;
 import org.apache.maven.surefire.booter.Classpath;
 import org.apache.maven.surefire.providerapi.ProviderRequirements;
 import org.codehaus.plexus.languages.java.jpms.JavaModuleDescriptor;
+import org.codehaus.plexus.languages.java.jpms.LocationManager;
 import org.codehaus.plexus.languages.java.jpms.ModuleNameSource;
 import org.codehaus.plexus.languages.java.jpms.ResolvePathsResult;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import static java.util.Arrays.asList;
 import static java.util.Collections.emptyList;
@@ -133,6 +142,36 @@ public class ModulePathJpmsArgumentsTest {
 
         assertThat(ModulePathJpmsArguments.of(result, "demo", singletonList("demo")))
                 .isEmpty();
+    }
+
+    @Test
+    public void shouldKeepDuplicateModuleJarOnClasspath(@TempDir Path directory) throws IOException {
+        String library = moduleJar(directory, "lib-1.0.jar", "lib");
+        String libraryTests = moduleJar(directory, "lib-1.0-tests.jar", "lib");
+        String testEngine = moduleJar(directory, "engine.jar", "engine");
+        Classpath testClasspath = new Classpath(asList(library, libraryTests, testEngine));
+
+        ModulePathJpmsArguments.Layout layout = ModulePathJpmsArguments.forMainModule(
+                new LocationManager(),
+                testClasspath,
+                newModule("app").requires("lib").build(),
+                System.getProperty("java.home"),
+                emptyList(),
+                mock(PluginConsoleLogger.class));
+
+        assertThat(layout.getModulepath().getClassPath()).containsExactly(library);
+        assertThat(layout.getClasspath().getClassPath()).containsExactly(libraryTests, testEngine);
+    }
+
+    private static String moduleJar(Path directory, String filename, String module) throws IOException {
+        Path path = directory.resolve(filename);
+        Manifest manifest = new Manifest();
+        manifest.getMainAttributes().put(Attributes.Name.MANIFEST_VERSION, "1.0");
+        manifest.getMainAttributes().putValue("Automatic-Module-Name", module);
+        try (JarOutputStream jar = new JarOutputStream(Files.newOutputStream(path), manifest)) {
+            jar.finish();
+        }
+        return path.toString();
     }
 
     @Test
