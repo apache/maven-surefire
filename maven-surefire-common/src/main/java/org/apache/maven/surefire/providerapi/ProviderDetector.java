@@ -36,7 +36,6 @@ import org.slf4j.LoggerFactory;
 import static java.lang.Thread.currentThread;
 import static java.util.Arrays.stream;
 import static java.util.Collections.emptyList;
-import static java.util.stream.Collectors.toList;
 
 /**
  * @author Kristian Rosenvold
@@ -55,7 +54,7 @@ public final class ProviderDetector {
 
         List<ProviderInfo> providersToRun = manuallyConfiguredProviders.stream()
                 .map(name -> findByName(name, wellKnownProviders).orElseGet(() -> dynamicProvider.instantiate(name)))
-                .collect(toList());
+                .toList();
 
         providersToRun.forEach(p -> logger.info("Using configured provider " + p.getProviderName()));
 

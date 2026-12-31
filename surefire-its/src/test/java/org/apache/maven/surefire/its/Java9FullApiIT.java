@@ -37,7 +37,7 @@ public class Java9FullApiIT extends AbstractJava9PlusIT {
     @SuppressWarnings("checkstyle:methodname")
     public void shouldLoadMultipleJavaModules_JavaHome() throws Exception {
         OutputValidator validator =
-                assumeJava9().setForkJvm().debugLogging().execute("verify").verifyErrorFree(1);
+                unpack().setForkJvm().debugLogging().execute("verify").verifyErrorFree(1);
 
         validator
                 .verifyTextInLog("loaded class java.sql.SQLException")
@@ -53,7 +53,7 @@ public class Java9FullApiIT extends AbstractJava9PlusIT {
     @SuppressWarnings("checkstyle:methodname")
     public void shouldLoadMultipleJavaModules_JvmParameter() throws Exception {
         OutputValidator validator =
-                assumeJava9().setForkJvm().debugLogging().execute("verify").verifyErrorFree(1);
+                unpack().setForkJvm().debugLogging().execute("verify").verifyErrorFree(1);
 
         validator
                 .verifyTextInLog("loaded class java.sql.SQLException")
@@ -68,8 +68,7 @@ public class Java9FullApiIT extends AbstractJava9PlusIT {
     @Test
     @SuppressWarnings("checkstyle:methodname")
     public void shouldLoadMultipleJavaModules_ToolchainsXML() throws Exception {
-        OutputValidator validator = assumeJava9()
-                .setForkJvm()
+        OutputValidator validator = unpack().setForkJvm()
                 .activateProfile("use-toolchains")
                 .addGoal("--toolchains")
                 .addGoal(System.getProperty("maven.toolchains.file"))

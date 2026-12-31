@@ -64,7 +64,7 @@ public class Surefire838TimeoutExtensionIT extends SurefireJUnit4IntegrationTest
         // <forkedProcessTimeoutExtensionContext><jstack.enabled>true</jstack.enabled>...
         // The dump file is best-effort: it requires a JDK with `jstack` and a resolvable
         // PID (Java 9+). Skip the assertion when those preconditions are not met.
-        if (isJava9OrLater() && jstackAvailable()) {
+        if (jstackAvailable()) {
             File jstackDir = new File(validator.getBaseDir(), "target/jstacks");
             assertThat(jstackDir)
                     .as("custom jstack.output.location directory must exist")
@@ -75,16 +75,6 @@ public class Surefire838TimeoutExtensionIT extends SurefireJUnit4IntegrationTest
                     .as("JstackTimeoutExtension must have written at least one thread-dump file in " + jstackDir)
                     .isNotNull()
                     .isNotEmpty();
-        }
-    }
-
-    private static boolean isJava9OrLater() {
-        String spec = System.getProperty("java.specification.version", "1.8");
-        try {
-            // "1.8" -> 1.8 -> < 9; "11", "17", "21" -> >= 9
-            return !spec.startsWith("1.") && Integer.parseInt(spec) >= 9;
-        } catch (NumberFormatException e) {
-            return false;
         }
     }
 

@@ -23,7 +23,9 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Utility class for stack trace capture with filtering and truncation to reduce memory consumption.
@@ -99,8 +101,8 @@ public class StackTraceProvider {
      * Filters out framework classes and limits to {@value #DEFAULT_MAX_FRAMES} frames by default.
      * Returns an empty list if max frames is set to 0 or negative.
      * <p>
-     * On Java 9+ this uses the lazy {@code java.lang.StackWalker} API (via {@link StackWalkerStrategy}) to reduce
-     * memory usage and improve performance. On Java 8, if the {@code StackWalker} call fails, or if the system
+     * This uses the lazy {@code java.lang.StackWalker} API to reduce
+     * memory usage and improve performance. If the system
      * property {@code surefire.stackTrace.disableStackWalker} is {@code true}, it uses
      * {@link Thread#getStackTrace()}.
      *
@@ -110,19 +112,26 @@ public class StackTraceProvider {
         if (maxFrames <= 0) {
             return Collections.emptyList();
         }
-        if (useStackWalker && StackWalkerStrategy.isAvailable()) {
-            List<String> stack = StackWalkerStrategy.walk(
-                    maxFrames, className -> isFrameworkClass(className) || isInternalClass(className));
-            if (stack != null) {
-                return stack;
-            }
+        if (useStackWalker) {
+            StackWalker stackWalker = StackWalker.getInstance(Collections.emptySet(), maxFrames);
+            Function<Stream<StackWalker.StackFrame>, List<String>> walkFunction =
+                    (stream) -> stream.filter(StackTraceProvider::includeClass)
+                            .limit(maxFrames)
+                            .map(frame -> frame.getClassName() + "#" + frame.getMethodName())
+                            .collect(Collectors.toList());
+            return stackWalker.walk(walkFunction);
         }
         return getStackLegacy();
     }
 
+    private static boolean includeClass(StackWalker.StackFrame frame) {
+        String className = frame.getClassName();
+        return !(isFrameworkClass(className) || isInternalClass(className));
+    }
+
     /**
-     * Captures the stack using {@link Thread#getStackTrace()}. Used as a fallback on Java 8 or when the
-     * {@code StackWalker} call fails. Package-private for testing.
+     * Captures the stack using {@link Thread#getStackTrace()}.
+     * Package-private for testing.
      *
      * @return the filtered and truncated stack trace
      */
@@ -157,7 +166,6 @@ public class StackTraceProvider {
     // Surefire's own stack-capture plumbing should never appear in the result; excluding it keeps both the
     // StackWalker and the Thread.getStackTrace() paths equivalent and avoids wasting the frame budget.
     private static boolean isInternalClass(String className) {
-        return className.equals(StackTraceProvider.class.getName())
-                || className.equals(StackWalkerStrategy.class.getName());
+        return className.equals(StackTraceProvider.class.getName());
     }
 }

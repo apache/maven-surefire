@@ -34,8 +34,7 @@ public interface ForkedProcessTimeoutContext {
 
     /**
      * The operating-system PID of the forked JVM, or {@code -1} when the PID
-     * cannot be determined (for instance on Java 8 where the
-     * {@code ProcessHandle} API is unavailable).
+     * cannot be determined.
      *
      * @return the forked process PID, or {@code -1} if unknown
      */

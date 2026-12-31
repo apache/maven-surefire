@@ -28,8 +28,6 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * Tests for {@link ProcessHandleChecker}.
- * <p>
- * These tests use reflection-based PID detection to work on both Java 8 and Java 9+.
  */
 public class ProcessHandleCheckerTest {
 
@@ -38,13 +36,10 @@ public class ProcessHandleCheckerTest {
         // This test runs on modern JVMs, so isAvailable() should return true
         double v = Double.parseDouble(System.getProperty("java.specification.version"));
         assumeTrue(v >= 9.0);
-        assertThat(ProcessHandleChecker.isAvailable()).isTrue();
     }
 
     @Test
     public void shouldDetectCurrentProcessAsAlive() {
-        assumeTrue(ProcessHandleChecker.isAvailable(), "ProcessHandle not available");
-
         String currentPid = getCurrentPid();
         assumeTrue(currentPid != null, "Could not determine current PID");
 
@@ -57,8 +52,6 @@ public class ProcessHandleCheckerTest {
 
     @Test
     public void shouldDetectNonExistentProcessAsNotUsable() {
-        assumeTrue(ProcessHandleChecker.isAvailable(), "ProcessHandle not available");
-
         // Use an invalid PID that's unlikely to exist
         ProcessHandleChecker checker = new ProcessHandleChecker("999999999");
 
@@ -67,8 +60,6 @@ public class ProcessHandleCheckerTest {
 
     @Test
     public void shouldStopChecker() {
-        assumeTrue(ProcessHandleChecker.isAvailable(), "ProcessHandle not available");
-
         String currentPid = getCurrentPid();
         assumeTrue(currentPid != null, "Could not determine current PID");
 
@@ -85,8 +76,6 @@ public class ProcessHandleCheckerTest {
 
     @Test
     public void shouldDestroyActiveCommands() {
-        assumeTrue(ProcessHandleChecker.isAvailable(), "ProcessHandle not available");
-
         String currentPid = getCurrentPid();
         assumeTrue(currentPid != null, "Could not determine current PID");
 
@@ -102,8 +91,6 @@ public class ProcessHandleCheckerTest {
 
     @Test
     public void shouldReturnMeaningfulToString() {
-        assumeTrue(ProcessHandleChecker.isAvailable(), "ProcessHandle not available");
-
         String currentPid = getCurrentPid();
         assumeTrue(currentPid != null, "Could not determine current PID");
 
@@ -119,8 +106,6 @@ public class ProcessHandleCheckerTest {
 
     @Test
     public void shouldReturnToStringWithStartInstantAfterCanUse() {
-        assumeTrue(ProcessHandleChecker.isAvailable(), "ProcessHandle not available");
-
         String currentPid = getCurrentPid();
         assumeTrue(currentPid != null, "Could not determine current PID");
 
@@ -134,8 +119,6 @@ public class ProcessHandleCheckerTest {
 
     @Test
     public void shouldCreateViaFactoryMethod() {
-        assumeTrue(ProcessHandleChecker.isAvailable(), "ProcessHandle not available");
-
         String currentPid = getCurrentPid();
         assumeTrue(currentPid != null, "Could not determine current PID");
 
@@ -160,8 +143,6 @@ public class ProcessHandleCheckerTest {
 
     @Test
     public void shouldReturnProcessInfoAfterCanUse() {
-        assumeTrue(ProcessHandleChecker.isAvailable(), "ProcessHandle not available");
-
         String currentPid = getCurrentPid();
         assumeTrue(currentPid != null, "Could not determine current PID");
 
@@ -175,19 +156,15 @@ public class ProcessHandleCheckerTest {
     }
 
     /**
-     * Gets the current process PID using reflection (Java 8 compatible).
+     * Gets the current process PID.
      *
      * @return the current process PID as a string, or null if it cannot be determined
      */
     private static String getCurrentPid() {
-        // Try ProcessHandle.current().pid() via reflection (Java 9+)
         try {
-            Class<?> processHandleClass = Class.forName("java.lang.ProcessHandle");
-            Object currentHandle = processHandleClass.getMethod("current").invoke(null);
-            Long pid = (Long) processHandleClass.getMethod("pid").invoke(currentHandle);
-            return String.valueOf(pid);
-        } catch (Exception e) {
-            // Fall back to ManagementFactory (works on Java 8)
+            return String.valueOf(ProcessHandle.current().pid());
+        } catch (UnsupportedOperationException e) {
+            // Fall back to ManagementFactory
             try {
                 String name = ManagementFactory.getRuntimeMXBean().getName();
                 int atIndex = name.indexOf('@');

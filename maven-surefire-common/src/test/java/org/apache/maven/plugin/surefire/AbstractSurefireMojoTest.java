@@ -100,8 +100,6 @@ import static java.util.Collections.singletonMap;
 import static org.apache.maven.artifact.ArtifactUtils.artifactMapByVersionlessId;
 import static org.apache.maven.artifact.versioning.VersionRange.createFromVersion;
 import static org.apache.maven.artifact.versioning.VersionRange.createFromVersionSpec;
-import static org.apache.maven.surefire.shared.lang3.JavaVersion.JAVA_9;
-import static org.apache.maven.surefire.shared.lang3.JavaVersion.JAVA_RECENT;
 import static org.apache.maven.surefire.shared.lang3.SystemUtils.IS_OS_WINDOWS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.entry;
@@ -282,10 +280,6 @@ public class AbstractSurefireMojoTest {
     @Test
     @SuppressWarnings("checkstyle:magicnumber")
     public void corruptedModuleDescriptor() throws Exception {
-        if (!JAVA_RECENT.atLeast(JAVA_9)) {
-            return;
-        }
-
         AbstractSurefireMojo mojo = spy(new Mojo());
         setInternalState(mojo, "locationManager", new LocationManager());
         File classesDir = Files.createTempDirectory(tempFolder, "test").toFile();

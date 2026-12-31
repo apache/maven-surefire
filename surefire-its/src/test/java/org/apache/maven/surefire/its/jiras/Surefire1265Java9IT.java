@@ -38,7 +38,7 @@ import org.junit.jupiter.api.Test;
 public class Surefire1265Java9IT extends AbstractJava9PlusIT {
     @Test
     public void shouldRunInPluginJava9() {
-        assumeJava9().executeTest().verifyErrorFree(2);
+        unpack().executeTest().verifyErrorFree(2);
     }
 
     @Override

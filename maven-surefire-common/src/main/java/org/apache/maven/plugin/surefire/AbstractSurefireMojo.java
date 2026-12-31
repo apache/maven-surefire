@@ -153,7 +153,6 @@ import static org.apache.maven.surefire.api.suite.RunResult.noTestsRun;
 import static org.apache.maven.surefire.api.util.internal.ShutdownHookUtils.addShutDownHook;
 import static org.apache.maven.surefire.api.util.internal.ShutdownHookUtils.removeShutdownHook;
 import static org.apache.maven.surefire.booter.SystemUtils.endsWithJavaPath;
-import static org.apache.maven.surefire.booter.SystemUtils.isBuiltInJava9AtLeast;
 import static org.apache.maven.surefire.booter.SystemUtils.isJava9AtLeast;
 import static org.apache.maven.surefire.booter.SystemUtils.toJdkHomeFromJvmExec;
 import static org.apache.maven.surefire.booter.SystemUtils.toJdkVersionFromReleaseFile;
@@ -2844,7 +2843,7 @@ public abstract class AbstractSurefireMojo extends AbstractMojo implements Suref
         String jvmToUse = System.getProperty("java.home") + File.separator + "bin" + File.separator + "java";
         getConsoleLogger().debug("Using JVM: " + jvmToUse + " with Java version " + JAVA_RECENT);
 
-        return new JdkAttributes(jvmToUse, isBuiltInJava9AtLeast());
+        return new JdkAttributes(jvmToUse, true);
     }
 
     /**

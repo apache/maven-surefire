@@ -29,22 +29,14 @@ import java.lang.reflect.Method;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Locale;
-import java.util.Optional;
 import java.util.Properties;
 import java.util.StringTokenizer;
-import java.util.function.Function;
 import java.util.stream.Stream;
 
 import org.apache.maven.surefire.api.util.ReflectionUtils;
 
-import static java.lang.Thread.currentThread;
 import static java.util.Objects.requireNonNull;
-import static java.util.stream.Collectors.toList;
-import static org.apache.maven.surefire.api.util.ReflectionUtils.invokeMethodChain;
 import static org.apache.maven.surefire.api.util.ReflectionUtils.invokeMethodWithArray;
-import static org.apache.maven.surefire.api.util.ReflectionUtils.tryLoadClass;
-import static org.apache.maven.surefire.shared.lang3.JavaVersion.JAVA_9;
-import static org.apache.maven.surefire.shared.lang3.JavaVersion.JAVA_RECENT;
 import static org.apache.maven.surefire.shared.lang3.StringUtils.isNumeric;
 import static org.apache.maven.surefire.shared.lang3.SystemUtils.IS_OS_FREE_BSD;
 import static org.apache.maven.surefire.shared.lang3.SystemUtils.IS_OS_LINUX;
@@ -160,7 +152,7 @@ public final class SystemUtils {
         File externalJavaHome = toJdkHomeFromJvmExec(jvmExecutablePath);
         File thisJavaHome = toJdkHomeFromJre();
         if (thisJavaHome.equals(externalJavaHome)) {
-            return isBuiltInJava9AtLeast();
+            return true;
         } else {
             BigDecimal releaseFileVersion =
                     externalJavaHome == null ? null : toJdkVersionFromReleaseFile(externalJavaHome);
@@ -168,30 +160,16 @@ public final class SystemUtils {
         }
     }
 
-    public static boolean isBuiltInJava9AtLeast() {
-        return JAVA_RECENT.atLeast(JAVA_9);
-    }
-
     public static boolean isJava9AtLeast(BigDecimal version) {
         return version != null && version.compareTo(JIGSAW_JAVA_VERSION) >= 0;
     }
 
-    public static ClassLoader platformClassLoader() {
-        if (isBuiltInJava9AtLeast()) {
-            return reflectClassLoader(ClassLoader.class, "getPlatformClassLoader");
-        }
-        return null;
-    }
-
-    // TODO simplify or remove when Java 8 support is dropped
     public static Long pid() {
-        if (isBuiltInJava9AtLeast()) {
-            Long pid = pidOnJava9();
-            if (pid != null) {
-                return pid;
-            }
+        try {
+            return ProcessHandle.current().pid();
+        } catch (UnsupportedOperationException e) {
+            // Ignore, use fallback below.
         }
-
         if (IS_OS_LINUX) {
             try {
                 return pidStatusOnLinux();
@@ -211,28 +189,22 @@ public final class SystemUtils {
 
     /**
      * Returns the OS PID of the given child {@link Process} using the Java 9+
-     * {@code Process.pid()} method via reflection.
+     * {@code Process.pid()} method.
      *
      * @param process a {@link Process} returned by {@code ProcessBuilder} /
      *                {@code Runtime.exec}; may be {@code null}
-     * @return the PID, or {@code null} when it cannot be determined (e.g.
-     *         running on Java 8 or the reflective call fails)
+     * @return the PID, or {@code null} when it cannot be determined
      * @since 3.6.0
      */
     public static Long pidOf(Process process) {
-        if (process == null) {
-            return null;
+        if (process != null) {
+            try {
+                return process.pid();
+            } catch (UnsupportedOperationException e) {
+                // Ignore.
+            }
         }
-        Method pidMethod = ReflectionUtils.tryGetMethod(Process.class, "pid");
-        if (pidMethod == null) {
-            return null;
-        }
-        try {
-            Object value = pidMethod.invoke(process);
-            return value instanceof Long ? (Long) value : null;
-        } catch (ReflectiveOperationException | RuntimeException e) {
-            return null;
-        }
+        return null;
     }
 
     /**
@@ -244,45 +216,35 @@ public final class SystemUtils {
      *
      * @param process the process Surefire started, may be {@code null}
      * @param jvmName name of the java executable, like {@code java} or {@code java.exe}, may be {@code null}
-     * @return the JVM's PID, the process's own PID if no java child is found, or {@code null} if unknown (Java 8)
+     * @return the JVM's PID, the process's own PID if no java child is found, or {@code null} if unknown
      * @since 3.6.2
      */
     public static Long forkedJvmPidOf(Process process, String jvmName) {
         Long pid = pidOf(process);
-        Method toHandle = ReflectionUtils.tryGetMethod(Process.class, "toHandle");
-        if (pid == null || jvmName == null || toHandle == null) {
+        if (pid == null || jvmName == null) {
             return pid;
         }
+        final String executableName = executableName(jvmName);
         try {
-            Class<?> processHandle = toHandle.getReturnType();
-            Method children = ReflectionUtils.getMethod(processHandle, "children");
-            Method childPid = ReflectionUtils.getMethod(processHandle, "pid");
-            Method info = ReflectionUtils.getMethod(processHandle, "info");
-            Method command = ReflectionUtils.getMethod(info.getReturnType(), "command");
-            Function<Object, String> commandOf = handle -> {
-                Optional<String> cmd = invokeMethodWithArray(invokeMethodWithArray(handle, info), command);
-                return cmd.orElse(null);
-            };
-
-            Object handle = invokeMethodWithArray(process, toHandle);
-            String processCommand = commandOf.apply(handle);
-            if (processCommand == null || isSameExecutable(processCommand, jvmName)) {
+            ProcessHandle handle = process.toHandle();
+            String processCommand = handle.info().command().orElse(null);
+            if (processCommand == null || isSameExecutable(processCommand, executableName)) {
                 // already the JVM, or we can't tell
                 return pid;
             }
-            Stream<?> childHandles = invokeMethodWithArray(handle, children);
+            Stream<ProcessHandle> childHandles = handle.children();
             List<Long> jvmPids = childHandles
-                    .filter(child -> isSameExecutable(commandOf.apply(child), jvmName))
-                    .map(child -> ReflectionUtils.<Long>invokeMethodWithArray(child, childPid))
-                    .collect(toList());
+                    .filter(child -> isSameExecutable(child.info().command().orElse(null), executableName))
+                    .map(ProcessHandle::pid)
+                    .toList();
             return jvmPids.size() == 1 ? jvmPids.get(0) : pid;
-        } catch (RuntimeException e) {
+        } catch (UnsupportedOperationException e) {
             return pid;
         }
     }
 
     private static boolean isSameExecutable(String command, String name) {
-        return command != null && executableName(new File(command).getName()).equals(executableName(name));
+        return command != null && executableName(new File(command).getName()).equals(name);
     }
 
     private static String executableName(String fileName) {
@@ -295,7 +257,7 @@ public final class SystemUtils {
         if (processName.contains("@")) {
             String pid = processName.substring(0, processName.indexOf('@')).trim();
             try {
-                return Long.parseLong(pid);
+                return Long.valueOf(pid);
             } catch (NumberFormatException e) {
                 return null;
             }
@@ -337,7 +299,7 @@ public final class SystemUtils {
             // size of (long) = 19, + 1 space
             char[] buffer = new char[PROC_STATUS_PID_FIRST_CHARS];
             String startLine = new String(buffer, 0, input.read(buffer));
-            return Long.parseLong(startLine.substring(0, startLine.indexOf(' ')));
+            return Long.valueOf(startLine.substring(0, startLine.indexOf(' ')));
         }
     }
 
@@ -375,16 +337,8 @@ public final class SystemUtils {
             String line = input.readLine();
             int i1 = 1 + line.indexOf(' ');
             int i2 = line.indexOf(' ', i1);
-            return Long.parseLong(line.substring(i1, i2));
+            return Long.valueOf(line.substring(i1, i2));
         }
-    }
-
-    static Long pidOnJava9() {
-        ClassLoader classLoader = currentThread().getContextClassLoader();
-        Class<?> processHandle = tryLoadClass(classLoader, "java.lang.ProcessHandle");
-        Class<?>[] classesChain = {processHandle, processHandle};
-        String[] methodChain = {"current", "pid"};
-        return invokeMethodChain(classesChain, methodChain, null);
     }
 
     static ClassLoader reflectClassLoader(Class<?> target, String getterMethodName) {

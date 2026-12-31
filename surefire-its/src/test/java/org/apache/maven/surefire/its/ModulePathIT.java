@@ -29,13 +29,13 @@ public class ModulePathIT extends AbstractJava9PlusIT {
 
     @Test
     public void testModulePath() {
-        assumeJava9().debugLogging().executeTest().verifyErrorFreeLog().assertTestSuiteResults(2);
+        unpack().debugLogging().executeTest().verifyErrorFreeLog().assertTestSuiteResults(2);
     }
 
     @Test
     public void testModulePathWithSpaces() {
         suffix = " with spaces";
-        assumeJava9().debugLogging().executeTest().verifyErrorFreeLog().assertTestSuiteResults(2);
+        unpack().debugLogging().executeTest().verifyErrorFreeLog().assertTestSuiteResults(2);
     }
 
     @Override

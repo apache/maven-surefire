@@ -56,7 +56,6 @@ Either one turns it on, for Surefire and Failsafe alike. The dump is written jus
 Good to know:
 
 - `jstack` is looked up in the JDK running Maven, then in `JAVA_HOME`, then on the `PATH`.
-- The fork's PID isn't available on Java 8, so no dump is taken there.
 - If `jstack` is missing, fails, or takes more than 20 seconds, you get a warning and the build carries on as usual.
 
 ## Writing your own extension
@@ -90,7 +89,7 @@ The context gives you:
 
 | Method | What it returns |
 |--------|-----------------|
-| `getPid()` | PID of the forked JVM, or `-1` if unknown (Java 8) |
+| `getPid()` | PID of the forked JVM, or `-1` if unknown |
 | `getForkNumber()` | Fork number, starting at 1 |
 | `getJavaExecutable()` | The `java` binary used by the fork, may be `null` |
 | `getReportsDirectory()` | The reports directory, a good place for your files |

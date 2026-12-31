@@ -132,22 +132,6 @@ public class ForkedBooterMockTest {
     }
 
     @Test
-    public void shouldCheckNewPingMechanism() throws Exception {
-        boolean canUse = (boolean) invokeMethod(ForkedBooter.class, "canUseNewPingMechanism", (PpidChecker) null);
-        assertThat(canUse).isFalse();
-
-        PpidChecker pluginProcessChecker = mock(PpidChecker.class);
-
-        org.mockito.Mockito.when(pluginProcessChecker.canUse()).thenReturn(false);
-        canUse = (boolean) invokeMethod(ForkedBooter.class, "canUseNewPingMechanism", pluginProcessChecker);
-        assertThat(canUse).isFalse();
-
-        org.mockito.Mockito.when(pluginProcessChecker.canUse()).thenReturn(true);
-        canUse = (boolean) invokeMethod(ForkedBooter.class, "canUseNewPingMechanism", pluginProcessChecker);
-        assertThat(canUse).isTrue();
-    }
-
-    @Test
     public void shouldNotCloseChannelProcessorFactory() throws Exception {
         ForkedBooter booter = new ForkedBooter();
         MasterProcessChannelProcessorFactory channelProcessorFactory = mock(MasterProcessChannelProcessorFactory.class);
