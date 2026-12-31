@@ -47,11 +47,11 @@ final class LauncherAdapter {
         return delegate.discover(discoveryRequest);
     }
 
-    void execute(LauncherDiscoveryRequest discoveryRequest, TestExecutionListener... listeners) {
+    void execute(TestPlan testPlan, TestExecutionListener... listeners) {
         if (cancellationToken == null) {
-            executeWithoutCancellationToken(discoveryRequest, listeners);
+            delegate.execute(testPlan, listeners);
         } else {
-            executeWithCancellationToken(discoveryRequest, listeners);
+            executeWithCancellationToken(testPlan, listeners);
         }
     }
 
@@ -60,11 +60,10 @@ final class LauncherAdapter {
         delegate.execute(discoveryRequest, listeners);
     }
 
-    private void executeWithCancellationToken(
-            LauncherDiscoveryRequest discoveryRequest, TestExecutionListener... listeners) {
+    private void executeWithCancellationToken(TestPlan testPlan, TestExecutionListener... listeners) {
 
         Method executeMethod = requireNonNull(EXECUTE_METHOD_WITH_LAUNCHER_EXECUTION_REQUEST_PARAMETER);
-        Object executionRequest = createExecutionRequest(discoveryRequest, listeners);
+        Object executionRequest = createExecutionRequest(testPlan, listeners);
         ReflectionUtils.invokeMethodWithArray(delegate, executeMethod, executionRequest);
     }
 
@@ -80,22 +79,21 @@ final class LauncherAdapter {
                 Launcher.class.getClassLoader(), "org.junit.platform.launcher.LauncherExecutionRequest");
     }
 
-    private Object createExecutionRequest(
-            LauncherDiscoveryRequest discoveryRequest, TestExecutionListener[] listeners) {
+    private Object createExecutionRequest(TestPlan testPlan, TestExecutionListener[] listeners) {
 
-        Object builder = createLauncherExecutionRequestBuilder(discoveryRequest);
+        Object builder = createLauncherExecutionRequestBuilder(testPlan);
         ReflectionUtils.invokeSetter(builder, "listeners", TestExecutionListener[].class, listeners);
         ReflectionUtils.invokeSetter(
                 builder, "cancellationToken", CANCELLATION_TOKEN_CLASS, cancellationToken.getDelegate());
         return ReflectionUtils.invokeGetter(builder, "build");
     }
 
-    private static Object createLauncherExecutionRequestBuilder(LauncherDiscoveryRequest discoveryRequest) {
-        ClassLoader classLoader = discoveryRequest.getClass().getClassLoader();
+    private static Object createLauncherExecutionRequestBuilder(TestPlan testPlan) {
+        ClassLoader classLoader = TestPlan.class.getClassLoader();
         Class<?> builderClass = ReflectionUtils.loadClass(
                 classLoader, "org.junit.platform.launcher.core.LauncherExecutionRequestBuilder");
-        Class<?>[] parameterTypes = {LauncherDiscoveryRequest.class};
-        Object[] parameters = {discoveryRequest};
+        Class<?>[] parameterTypes = {TestPlan.class};
+        Object[] parameters = {testPlan};
         return ReflectionUtils.invokeStaticMethod(builderClass, "request", parameterTypes, parameters);
     }
 }
