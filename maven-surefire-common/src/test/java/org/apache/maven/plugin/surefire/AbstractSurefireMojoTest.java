@@ -2690,6 +2690,36 @@ public class AbstractSurefireMojoTest {
     }
 
     @Test
+    public void shouldKeepExplicitIncludesWhenTheFileAlsoSelectsTests() throws Exception {
+        Mojo plugin = new Mojo();
+        plugin.setLogger(mock(Logger.class));
+        plugin.setIncludes(singletonList("**/InvoiceTest.java"));
+        File includes = Files.createTempFile(tempFolder, "surefire", "includes").toFile();
+        FileUtils.write(includes, "!InvoiceTest#slow,PaymentTest", UTF_8);
+        plugin.setIncludesFile(includes);
+
+        TestListResolver filter = plugin.getSpecificTests();
+        assertThat(filter.shouldRun("pkg/InvoiceTest.class", "quick")).isTrue();
+        assertThat(filter.shouldRun("pkg/InvoiceTest.class", "slow")).isFalse();
+        assertThat(filter.shouldRun("pkg/PaymentTest.class", "card")).isTrue();
+        assertThat(filter.shouldRun("pkg/OtherTest.class", "quick")).isFalse();
+    }
+
+    @Test
+    public void shouldNotRestrictNestedTestsWhenTheFileOnlyExcludesMethods() throws Exception {
+        Mojo plugin = new Mojo();
+        plugin.setLogger(mock(Logger.class));
+        plugin.setIncludes(singletonList("**/InvoiceTest.java"));
+        File includes = Files.createTempFile(tempFolder, "surefire", "includes").toFile();
+        FileUtils.write(includes, "!InvoiceTest#slow", UTF_8);
+        plugin.setIncludesFile(includes);
+
+        TestListResolver filter = plugin.getSpecificTests();
+        assertThat(filter.shouldRun("pkg/InvoiceTest$Nested.class", "quick")).isTrue();
+        assertThat(filter.shouldRun("pkg/InvoiceTest.class", "slow")).isFalse();
+    }
+
+    @Test
     public void shouldFilterTestsOnExcludesFile() throws Exception {
         Mojo plugin = new Mojo();
 
