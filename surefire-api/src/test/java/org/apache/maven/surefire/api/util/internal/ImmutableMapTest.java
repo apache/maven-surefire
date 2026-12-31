@@ -151,5 +151,9 @@ public class ImmutableMapTest {
         Entry<String, String> e = map.entrySet().iterator().next();
         assertThat(e, is(e));
         assertThat(e, is((Entry<String, String>) new Node<>("k", "v")));
+        assertThat(e, is(not((Entry<String, String>) new Node<>("k", "other"))));
+        assertThat(new Node<String, String>(null, "v1"), is(not(new Node<String, String>("k", null))));
+        assertThat(new Node<String, String>("k", null), is(not(new Node<String, String>(null, "v1"))));
+        assertThat(map.entrySet(), is(Collections.singletonMap("k", "v").entrySet()));
     }
 }
