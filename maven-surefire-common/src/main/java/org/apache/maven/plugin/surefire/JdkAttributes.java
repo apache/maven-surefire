@@ -19,6 +19,7 @@
 package org.apache.maven.plugin.surefire;
 
 import java.io.File;
+import java.math.BigDecimal;
 
 import static java.util.Objects.requireNonNull;
 import static org.apache.maven.surefire.booter.SystemUtils.toJdkHomeFromJvmExec;
@@ -31,11 +32,17 @@ public final class JdkAttributes {
     private final File jvmExecutable;
     private final File jdkHome;
     private final boolean java9AtLeast;
+    private final BigDecimal javaVersion;
 
     public JdkAttributes(File jvmExecutable, File jdkHome, boolean java9AtLeast) {
+        this(jvmExecutable, jdkHome, java9AtLeast, null);
+    }
+
+    public JdkAttributes(File jvmExecutable, File jdkHome, boolean java9AtLeast, BigDecimal javaVersion) {
         this.jvmExecutable = requireNonNull(jvmExecutable, "null path to java executable");
         this.jdkHome = jdkHome;
         this.java9AtLeast = java9AtLeast;
+        this.javaVersion = javaVersion;
     }
 
     public JdkAttributes(String jvmExecutable, boolean java9AtLeast) {
@@ -52,5 +59,9 @@ public final class JdkAttributes {
 
     public boolean isJava9AtLeast() {
         return java9AtLeast;
+    }
+
+    public BigDecimal getJavaVersion() {
+        return javaVersion;
     }
 }

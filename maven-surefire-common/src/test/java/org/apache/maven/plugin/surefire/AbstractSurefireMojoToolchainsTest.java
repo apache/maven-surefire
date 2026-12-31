@@ -20,6 +20,7 @@ package org.apache.maven.plugin.surefire;
 
 import java.io.File;
 import java.lang.reflect.Method;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Collections;
@@ -34,6 +35,7 @@ import org.apache.maven.toolchain.ToolchainManager;
 import org.apache.maven.toolchain.java.DefaultJavaToolChain;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
 import org.slf4j.Logger;
 
@@ -171,6 +173,33 @@ public class AbstractSurefireMojoToolchainsTest {
         JdkAttributes effectiveJvm = invokeMethod(mojo, "getEffectiveJvm");
         assertThat(mojo.getEnvironmentVariables()).containsEntry("JAVA_HOME", "/already/set/path");
         assertThat(effectiveJvm.getJvmExecutable().getPath()).contains(javaExecutablePath);
+    }
+
+    @Test
+    public void shouldReadJavaVersionOfToolchain(@TempDir Path jdkHome) throws Exception {
+        Files.write(jdkHome.resolve("release"), singletonList("JAVA_VERSION=\"17.0.2\""));
+        AbstractSurefireMojoTest.Mojo mojo = new AbstractSurefireMojoTest.Mojo();
+        DefaultJavaToolChain toolchain = mock(DefaultJavaToolChain.class);
+        when(toolchain.findTool("java"))
+                .thenReturn(jdkHome.resolve("bin").resolve("java").toString());
+        when(toolchain.getJavaHome()).thenReturn(jdkHome.toString());
+        mojo.setToolchain(toolchain);
+
+        JdkAttributes effectiveJvm = invokeMethod(mojo, "getEffectiveJvm");
+
+        assertThat(effectiveJvm.getJavaVersion()).isEqualByComparingTo("17");
+    }
+
+    @Test
+    public void shouldReadJavaVersionOfJvm(@TempDir Path jdkHome) throws Exception {
+        Files.createDirectory(jdkHome.resolve("bin"));
+        Files.write(jdkHome.resolve("release"), singletonList("JAVA_VERSION=\"17.0.2\""));
+        AbstractSurefireMojoTest.Mojo mojo = new AbstractSurefireMojoTest.Mojo();
+        mojo.setJvm(jdkHome.resolve("bin").resolve("java").toString());
+
+        JdkAttributes effectiveJvm = invokeMethod(mojo, "getEffectiveJvm");
+
+        assertThat(effectiveJvm.getJavaVersion()).isEqualByComparingTo("17");
     }
 
     @Test

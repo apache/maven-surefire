@@ -243,6 +243,7 @@ public class AbstractSurefireMojoJava7PlusTest {
                     new ResolvePathResultWrapper(moduleInfo, true),
                     scanResult,
                     "",
+                    null,
                     testClasspath);
 
             verify(mojo, times(1)).effectiveIsEnableAssertions();
@@ -412,6 +413,7 @@ public class AbstractSurefireMojoJava7PlusTest {
                 new ResolvePathResultWrapper(moduleInfo, false),
                 scanResult,
                 "",
+                null,
                 testClasspath);
 
         verify(mojo, times(1)).effectiveIsEnableAssertions();
