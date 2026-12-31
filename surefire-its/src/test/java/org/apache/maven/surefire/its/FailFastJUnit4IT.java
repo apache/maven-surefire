@@ -29,10 +29,6 @@ import java.util.ArrayList;
 public class FailFastJUnit4IT extends AbstractFailFastIT {
     @SuppressWarnings({"checkstyle:visibilitymodifier", "checkstyle:linelength"})
     static Iterable<Object[]> data() {
-        /**
-         * reuseForks=false is not used because of race conditions and unpredictable commands received by
-         * MasterProcessReader, this feature has significant limitation.
-         */
         ArrayList<Object[]> args = new ArrayList<>();
         //                        description
         //                                             profile
@@ -51,6 +47,7 @@ public class FailFastJUnit4IT extends AbstractFailFastIT {
         args.add(new Object[] {"junit4-twoForks-ff2-tcp", null, props(2, 2, true), 5, 0, 2, 2, false});
         args.add(new Object[] {"junit4-oneFork-ff3", null, props(1, 3, true), 5, 0, 2, 0, true});
         args.add(new Object[] {"junit4-twoForks-ff3", null, props(2, 3, true), 5, 0, 2, 0, true});
+        args.add(new Object[] {"junit4-newForks-ff1", null, props(1, 1, false), 5, 0, 1, 4, true});
         return args;
     }
 

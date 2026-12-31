@@ -77,7 +77,7 @@ The parameters `parallelTestsTimeoutInSeconds` and `parallelTestsTimeoutForcedIn
 
 **The important thing to remember** with the `parallel` option is: the concurrency happens within the same JVM process. That is efficient in terms of memory and execution time, but you may be more vulnerable towards race conditions or other unexpected and hard to reproduce behavior.
 
-The other possibility for parallel test execution is setting the parameter `forkCount` to a value higher than 1. The next section covers the details about this and the related `reuseForks` parameter. Using `reuseForks=true` (by default) and forking the test classes in reusable JVMs may lead to the same problem with shared _static code_ across _@BeforeClass_ class initializers if using `parallel` without forking. Therefore setting `reuseForks=false` may help however it would not guarantee proper functionality of some features, e.g. `skipAfterFailureCount`.
+The other possibility for parallel test execution is setting the parameter `forkCount` to a value higher than 1. The next section covers the details about this and the related `reuseForks` parameter. Using `reuseForks=true` (by default) and forking the test classes in reusable JVMs may lead to the same problem with shared _static code_ across _@BeforeClass_ class initializers if using `parallel` without forking. Therefore setting `reuseForks=false` may help.
 
 Parallel Test Execution and Single Thread Execution
 ---------------------------------------------------

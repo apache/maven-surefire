@@ -69,6 +69,8 @@ import org.apache.maven.plugin.surefire.report.ReportsMerger;
 import org.apache.maven.surefire.api.booter.Shutdown;
 import org.apache.maven.surefire.api.fork.ForkNodeArguments;
 import org.apache.maven.surefire.api.provider.SurefireProvider;
+import org.apache.maven.surefire.api.report.RunListener;
+import org.apache.maven.surefire.api.report.SimpleReportEntry;
 import org.apache.maven.surefire.api.report.StackTraceWriter;
 import org.apache.maven.surefire.api.suite.RunResult;
 import org.apache.maven.surefire.api.util.DefaultScanResult;
@@ -111,6 +113,7 @@ import static org.apache.maven.plugin.surefire.booterclient.ForkNumberBucket.dra
 import static org.apache.maven.plugin.surefire.booterclient.ForkNumberBucket.returnNumber;
 import static org.apache.maven.plugin.surefire.booterclient.lazytestprovider.TestLessInputStream.TestLessInputStreamBuilder;
 import static org.apache.maven.surefire.api.cli.CommandLineOption.SHOW_ERRORS;
+import static org.apache.maven.surefire.api.report.RunMode.NORMAL_RUN;
 import static org.apache.maven.surefire.api.suite.RunResult.SUCCESS;
 import static org.apache.maven.surefire.api.suite.RunResult.failure;
 import static org.apache.maven.surefire.api.suite.RunResult.timeout;
@@ -139,6 +142,12 @@ import static org.apache.maven.surefire.booter.SystemUtils.toJdkHomeFromJre;
  * @author Kristian Rosenvold
  */
 public class ForkStarter {
+    /**
+     * The skip message of a test class whose JVM we didn't start. {@code runLastFailed} looks for it in the reports,
+     * and the run order statistics keep what they know about such a class.
+     */
+    public static final String NOT_STARTED = "skipAfterFailureCount has been reached";
+
     private static final String EXECUTION_EXCEPTION = "ExecutionException";
 
     private static final long PING_IN_SECONDS = 10;
@@ -374,7 +383,7 @@ public class ForkStarter {
 
         try {
             int failFastCount = providerConfiguration.getSkipAfterFailureCount();
-            AtomicInteger notifyForksToSkipTestsNow = new AtomicInteger(failFastCount);
+            AtomicInteger remainingFailures = new AtomicInteger(failFastCount);
             Collection<Future<RunResult>> results = forks.stream()
                     .filter(fork -> !forkConfiguration.getPluginPlatform().isShutdown())
                     .map(fork -> (Callable<RunResult>) () -> {
@@ -383,8 +392,8 @@ public class ForkStarter {
                                 new DefaultReporterFactory(startupReportConfiguration, log, forkNumber);
                         defaultReporterFactories.add(reporter);
                         ForkClient client = new ForkClient(reporter, fork, forkNumber);
-                        client.setStopOnNextTestListener(() ->
-                                runIfZeroCountDown(() -> notifyStreamsToSkipTests(forks), notifyForksToSkipTestsNow));
+                        client.setStopOnNextTestListener(
+                                () -> runIfZeroCountDown(() -> notifyStreamsToSkipTests(forks), remainingFailures));
                         Map<String, String> providerProperties = providerConfiguration.getProviderProperties();
                         PropertiesWrapper keyValues = new PropertiesWrapper(providerProperties);
                         ForkNodeFactory node = forkConfiguration.getForkNodeFactory();
@@ -423,7 +432,7 @@ public class ForkStarter {
         try {
             addShutDownHook(shutdown);
             int failFastCount = providerConfiguration.getSkipAfterFailureCount();
-            AtomicInteger notifyForksToSkipTestsNow = new AtomicInteger(failFastCount);
+            AtomicInteger remainingFailures = new AtomicInteger(failFastCount);
             Collection<Future<RunResult>> results = stream(
                             getForkPerTestSetTestSets(effectiveSystemProps).spliterator(), false)
                     .filter(fork -> !forkConfiguration.getPluginPlatform().isShutdown())
@@ -436,11 +445,15 @@ public class ForkStarter {
                         ForkClient forkClient = new ForkClient(forkedReporterFactory, stream, forkNumber);
                         NotifiableTestStream notifiable = builder.getCachableCommands();
                         forkClient.setStopOnNextTestListener(
-                                () -> runIfZeroCountDown(notifiable::skipSinceNextTest, notifyForksToSkipTestsNow));
+                                () -> runIfZeroCountDown(notifiable::skipSinceNextTest, remainingFailures));
                         Map<String, String> providerProperties = providerConfiguration.getProviderProperties();
                         PropertiesWrapper keyValues = new PropertiesWrapper(providerProperties);
                         ForkNodeFactory node = forkConfiguration.getForkNodeFactory();
                         try {
+                            // after builder.build(), so that a JVM started just before still gets the skip command
+                            if (failFastCount > 0 && remainingFailures.get() == 0) {
+                                return reportSkipped(testSet, forkedReporterFactory);
+                            }
                             return fork(
                                     testSet,
                                     keyValues,
@@ -464,6 +477,22 @@ public class ForkStarter {
             ping.cancel(true);
             closeExecutor(executor);
         }
+    }
+
+    /**
+     * Reports a test class as one skipped test. Only the JVM we don't start could tell which tests it has.
+     */
+    private static RunResult reportSkipped(Object testSet, DefaultReporterFactory reporterFactory) {
+        String className = testSet instanceof TypeEncodedValue
+                ? ((TypeEncodedValue) testSet).getValue()
+                : ((Class<?>) testSet).getName();
+        RunListener listener = reporterFactory.createTestReportListener();
+        SimpleReportEntry skipped =
+                SimpleReportEntry.ignored(NORMAL_RUN, 1L, className, null, className, null, NOT_STARTED);
+        listener.testSetStarting(skipped);
+        listener.testSkipped(skipped);
+        listener.testSetCompleted(skipped);
+        return reporterFactory.getGlobalRunStatistics().getRunResult();
     }
 
     private static RunResult awaitResultsDone(Collection<Future<RunResult>> results, ExecutorService executorService)

@@ -36,6 +36,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Scanner;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 import org.apache.maven.plugin.surefire.log.api.ConsoleLogger;
@@ -253,6 +254,15 @@ public final class RunEntryStatisticsMap {
 
     public void add(RunEntryStatistics item) {
         runEntryStatistics.put(item.getClassMethod(), item);
+    }
+
+    /**
+     * Copies the statistics of the tests of these classes from another map.
+     */
+    public void copyClasses(RunEntryStatisticsMap other, Set<String> classNames) {
+        other.runEntryStatistics.values().stream()
+                .filter(item -> classNames.contains(item.getClassMethod().getClazz()))
+                .forEach(this::add);
     }
 
     static final class RunCountComparator implements Comparator<RunEntryStatistics> {
