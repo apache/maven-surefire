@@ -39,6 +39,8 @@ class CancellationTokenAdapter {
 
     private final Object delegate;
 
+    private volatile boolean cancelled;
+
     private CancellationTokenAdapter(Object delegate) {
         this.delegate = delegate;
     }
@@ -47,7 +49,12 @@ class CancellationTokenAdapter {
         return delegate;
     }
 
+    boolean isCancelled() {
+        return cancelled;
+    }
+
     void cancel() {
+        cancelled = true;
         Method cancelMethod = ReflectionUtils.getMethod(CANCELLATION_TOKEN_CLASS, "cancel");
         ReflectionUtils.invokeMethodWithArray(delegate, cancelMethod);
     }

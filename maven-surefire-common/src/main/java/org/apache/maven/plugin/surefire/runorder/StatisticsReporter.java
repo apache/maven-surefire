@@ -23,10 +23,10 @@ import java.io.IOException;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
-import org.apache.maven.plugin.surefire.booterclient.ForkStarter;
 import org.apache.maven.plugin.surefire.log.api.ConsoleLogger;
 import org.apache.maven.plugin.surefire.log.api.NullConsoleLogger;
 import org.apache.maven.surefire.api.report.ReportEntry;
+import org.apache.maven.surefire.api.report.Stoppable;
 import org.apache.maven.surefire.api.runorder.RunEntryStatisticsMap;
 
 import static org.apache.maven.surefire.api.runorder.RunEntryStatisticsMap.fromFile;
@@ -39,7 +39,7 @@ public class StatisticsReporter {
 
     private final RunEntryStatisticsMap newResults;
 
-    private final Set<String> notStartedClasses = ConcurrentHashMap.newKeySet();
+    private final Set<String> stoppedClasses = ConcurrentHashMap.newKeySet();
 
     private final File dataFile;
 
@@ -76,8 +76,8 @@ public class StatisticsReporter {
             return;
         }
         try {
-            // these classes didn't run, so keep what we know about their tests
-            newResults.copyClasses(existing, notStartedClasses);
+            // not all tests of these classes ran, so keep what we know about the others
+            newResults.copyClasses(existing, stoppedClasses);
             newResults.serialize(dataFile);
         } catch (IOException e) {
             throw new RuntimeException(e);
@@ -89,8 +89,8 @@ public class StatisticsReporter {
     }
 
     public void testSkipped(ReportEntry report) {
-        if (ForkStarter.NOT_STARTED.equals(report.getMessage())) {
-            notStartedClasses.add(report.getSourceName());
+        if (Stoppable.SKIP_MESSAGE.equals(report.getMessage())) {
+            stoppedClasses.add(report.getSourceName());
         } else {
             newResults.add(existing.createNextGeneration(report));
         }

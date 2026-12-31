@@ -24,6 +24,7 @@ import org.apache.maven.surefire.its.fixture.SurefireLauncher;
 import org.apache.maven.surefire.its.fixture.VerificationException;
 import org.junit.jupiter.api.Test;
 
+import static org.apache.maven.surefire.its.fixture.HelperAssertions.assumeJavaVersion;
 import static org.hamcrest.Matchers.endsWith;
 import static org.hamcrest.Matchers.is;
 
@@ -68,6 +69,30 @@ public class RunLastFailedIT extends SurefireJUnit4IntegrationTestCase {
                 .executeTest()
                 .verifyTextInLog("No failed or unfinished tests found in")
                 .verifyTextNotInLog("Tests run:");
+    }
+
+    @Test
+    public void runsTheTestsSkippedAfterTooManyFailures() throws VerificationException {
+        // stopping the tests needs JUnit 6, which needs Java 17
+        assumeJavaVersion(17);
+        SurefireLauncher launcher = unpack("/fail-fast-junit-platform");
+
+        launcher.setLogFileName("log-first.txt")
+                .addGoal("-Dsurefire.skipAfterFailureCount=1")
+                .addGoal("-Dmaven.test.failure.ignore=true")
+                .executeTest()
+                .assertTestSuiteResults(5, 1, 0, 4);
+
+        launcher.reset();
+        launcher.setLogFileName("log-last-failed.txt")
+                .addGoal("-Dsurefire.runLastFailed=true")
+                .addGoal("-Dmaven.test.failure.ignore=true")
+                .maven()
+                .skipClean()
+                .executeTest()
+                .verifyTextInLog(
+                        "Running only what went wrong last time: 1 failed test(s), 4 class(es) that didn't finish.")
+                .assertTestSuiteResults(5, 2, 0, 0);
     }
 
     @Test

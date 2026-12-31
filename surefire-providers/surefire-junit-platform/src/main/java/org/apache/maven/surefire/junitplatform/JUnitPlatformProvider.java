@@ -240,6 +240,7 @@ public class JUnitPlatformProvider extends AbstractProvider {
         CancellationTokenAdapter cancellationToken = CancellationTokenAdapter.tryCreate();
         Stoppable stoppable = prepareFailFastSupport(cancellationToken, runListener);
         RunListenerAdapter adapter = new RunListenerAdapter(runListener, stoppable);
+        adapter.setCancellationToken(cancellationToken);
         adapter.setRunMode(NORMAL_RUN);
         startCapture(adapter);
         setupJunitLogger();

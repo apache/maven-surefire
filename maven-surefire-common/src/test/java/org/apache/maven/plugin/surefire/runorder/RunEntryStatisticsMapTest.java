@@ -28,10 +28,10 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 
-import org.apache.maven.plugin.surefire.booterclient.ForkStarter;
 import org.apache.maven.plugin.surefire.log.api.ConsoleLogger;
 import org.apache.maven.surefire.api.report.ReportEntry;
 import org.apache.maven.surefire.api.report.SimpleReportEntry;
+import org.apache.maven.surefire.api.report.Stoppable;
 import org.apache.maven.surefire.api.runorder.RunEntryStatistics;
 import org.apache.maven.surefire.api.runorder.RunEntryStatisticsMap;
 import org.apache.maven.surefire.api.util.SureFireFileManager;
@@ -415,20 +415,22 @@ public class RunEntryStatisticsMapTest {
     }
 
     @Test
-    public void classThatDidNotStartKeepsTheHistoryOfItsTests(@TempDir File dir) throws IOException {
+    public void stoppedClassKeepsTheHistoryOfItsTests(@TempDir File dir) throws IOException {
         File data = new File(dir, "stats");
         Files.write(
                 data.toPath(), Arrays.asList("0,21,pkg.FooTest,a", "5,18,pkg.FooTest,b", "7,3,pkg.BarTest,a"), UTF_8);
         StatisticsReporter reporter = new StatisticsReporter(data);
 
+        // "a" ran before the limit was reached
+        reporter.testSucceeded(new SimpleReportEntry(NORMAL_RUN, 1L, "pkg.FooTest", null, "a", null, 9));
         reporter.testSkipped(SimpleReportEntry.ignored(
-                NORMAL_RUN, 1L, "pkg.FooTest", null, "pkg.FooTest", null, ForkStarter.NOT_STARTED));
+                NORMAL_RUN, 1L, "pkg.FooTest", null, "pkg.FooTest", null, Stoppable.SKIP_MESSAGE));
         reporter.testSkipped(new SimpleReportEntry(NORMAL_RUN, 2L, "pkg.BarTest", null, "a", null));
         reporter.testSetCompleted();
         reporter.runCompleted();
 
         assertThat(Files.readAllLines(data.toPath(), UTF_8))
-                .containsExactlyInAnyOrder("0,21,pkg.FooTest,a", "5,18,pkg.FooTest,b", "8,0,pkg.BarTest,a");
+                .containsExactlyInAnyOrder("1,9,pkg.FooTest,a", "5,18,pkg.FooTest,b", "8,0,pkg.BarTest,a");
     }
 
     class A {}

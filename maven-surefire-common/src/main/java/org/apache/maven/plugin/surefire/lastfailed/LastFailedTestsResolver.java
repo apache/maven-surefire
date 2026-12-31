@@ -33,11 +33,11 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 
-import org.apache.maven.plugin.surefire.booterclient.ForkStarter;
 import org.apache.maven.plugin.surefire.log.api.ConsoleLogger;
 import org.apache.maven.plugins.surefire.report.ReportTestCase;
 import org.apache.maven.plugins.surefire.report.ReportTestSuite;
 import org.apache.maven.plugins.surefire.report.TestSuiteXmlParser;
+import org.apache.maven.surefire.api.report.Stoppable;
 import org.apache.maven.surefire.api.testset.ResolvedTest;
 import org.apache.maven.surefire.api.testset.TestListResolver;
 
@@ -133,19 +133,12 @@ public final class LastFailedTestsResolver {
         Set<String> unfinishedClasses = new TreeSet<>();
         // the class whose report holds a failed method, e.g. OrderTest for OrderTest$Create
         Map<String, String> reportClasses = new HashMap<>();
-        // with usePhrasedFileName, the report of a class that was not started has another name than its real one, so
-        // it is still there after the class ran again
-        Map<String, Long> newestReports = new HashMap<>();
-        for (ReportTestSuite suite : suites.keySet()) {
-            newestReports.merge(suite.getFullClassName(), suite.getLastModified(), Math::max);
-        }
         for (Map.Entry<ReportTestSuite, String> report : suites.entrySet()) {
             String reportClass = report.getValue();
             for (ReportTestCase testCase : report.getKey().getTestCases()) {
-                boolean notStarted = testCase.hasSkipped()
-                        && ForkStarter.NOT_STARTED.equals(testCase.getFailureMessage())
-                        && report.getKey().getLastModified() >= newestReports.get(testCase.getFullClassName());
-                if (!testCase.hasFailure() && !testCase.hasError() && !notStarted) {
+                // skipAfterFailureCount was reached before this test, or before its whole class
+                boolean stopped = testCase.hasSkipped() && Stoppable.SKIP_MESSAGE.equals(testCase.getFailureMessage());
+                if (!testCase.hasFailure() && !testCase.hasError() && !stopped) {
                     continue;
                 }
                 String className = toClassName(testCase.getFullClassName());
@@ -154,11 +147,10 @@ public final class LastFailedTestsResolver {
                     logger.debug("runLastFailed ignores " + testCase.getFullName() + ", not a test class of this run");
                     continue;
                 }
-                String methodName =
-                        notStarted || phrasedMethodNames ? null : toMethodName(testCase.getName(), className);
+                String methodName = stopped || phrasedMethodNames ? null : toMethodName(testCase.getName(), className);
                 if (methodName == null) {
                     if (shouldRun(userFilter, className, reportClass, null)) {
-                        (notStarted ? unfinishedClasses : failedClasses).add(className);
+                        (stopped ? unfinishedClasses : failedClasses).add(className);
                     }
                 } else if (shouldRun(userFilter, className, reportClass, methodName)) {
                     failedMethods
