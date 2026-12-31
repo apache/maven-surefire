@@ -132,7 +132,9 @@ class LastFailedTestsResolverTest {
 
     @Test
     void ignoresTheReportOfASkippedClassThatRanSince() throws IOException {
-        report("pkg.FooTest", testCase("pkg.FooTest", "pkg.FooTest", "<skipped message=\"" + ForkStarter.NOT_STARTED + "\"/>"));
+        report(
+                "pkg.FooTest",
+                testCase("pkg.FooTest", "pkg.FooTest", "<skipped message=\"" + ForkStarter.NOT_STARTED + "\"/>"));
         // usePhrasedFileName
         report("Orders", passed("pkg.FooTest", "a"));
         File skipped = new File(reportsDirectory, "TEST-pkg.FooTest.xml");
