@@ -33,6 +33,7 @@ import java.nio.channels.AsynchronousServerSocketChannel;
 import java.nio.channels.AsynchronousSocketChannel;
 import java.nio.channels.ReadableByteChannel;
 import java.nio.channels.WritableByteChannel;
+import java.security.MessageDigest;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeoutException;
@@ -222,7 +223,7 @@ final class SurefireForkChannel extends ForkChannel {
 
             ((Buffer) buffer).flip();
             String clientSessionId = new String(buffer.array(), US_ASCII);
-            if (!clientSessionId.equals(sessionId)) {
+            if (!MessageDigest.isEqual(buffer.array(), sessionId.getBytes(US_ASCII))) {
                 throw new InvalidSessionIdException(clientSessionId, sessionId);
             }
         } catch (ExecutionException e) {

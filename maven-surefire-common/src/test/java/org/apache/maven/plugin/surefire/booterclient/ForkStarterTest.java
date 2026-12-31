@@ -59,6 +59,7 @@ import org.apache.maven.surefire.booter.PropertiesWrapper;
 import org.apache.maven.surefire.booter.ProviderConfiguration;
 import org.apache.maven.surefire.booter.StartupConfiguration;
 import org.apache.maven.surefire.booter.SurefireBooterForkException;
+import org.apache.maven.surefire.extensions.ForkChannel;
 import org.apache.maven.surefire.extensions.ForkNodeFactory;
 import org.apache.maven.surefire.shared.compress.archivers.zip.Zip64Mode;
 import org.apache.maven.surefire.shared.compress.archivers.zip.ZipArchiveEntry;
@@ -66,6 +67,7 @@ import org.apache.maven.surefire.shared.compress.archivers.zip.ZipArchiveOutputS
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.util.Arrays.asList;
@@ -76,6 +78,7 @@ import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -645,5 +648,40 @@ public class ForkStarterTest {
         protected Classpath getInprocClasspath() {
             return Classpath.emptyClasspath();
         }
+    }
+
+    @Test
+    public void debugLogRedactsSessionId() throws IOException {
+        ForkChannel forkChannel = mock(ForkChannel.class);
+        String token = "8b7c0f1e-4a6d-4c2b-9e3f-5a1d2c3b4e5f";
+        String connectionString = "tcp://127.0.0.1:12345?sessionId=" + token;
+        ConsoleLogger logger = mock(ConsoleLogger.class);
+
+        ForkStarter.logForkChannelConnectionString(logger, 1, connectionString, forkChannel);
+
+        ArgumentCaptor<String> message = ArgumentCaptor.forClass(String.class);
+        verify(logger).debug(message.capture());
+        assertThat(message.getValue())
+                .contains("tcp://127.0.0.1:12345?sessionId=<redacted>")
+                .doesNotContain(token);
+    }
+
+    @Test
+    public void redactSessionIdKeepsOtherQueryParameters() {
+        assertThat(ForkStarter.redactSessionId("tcp://localhost:1234?foo=bar&sessionId=secret&baz=qux"))
+                .isEqualTo("tcp://localhost:1234?foo=bar&sessionId=<redacted>&baz=qux");
+        assertThat(ForkStarter.redactSessionId("tcp://localhost:1234")).isEqualTo("tcp://localhost:1234");
+    }
+
+    @Test
+    public void invalidSessionIdExceptionDoesNotExposeTokens() {
+        String actual = "actual-secret-token";
+        String expected = "expected-secret-token";
+        Throwable exception =
+                new org.apache.maven.plugin.surefire.extensions.InvalidSessionIdException(actual, expected);
+        assertThat(exception.getMessage())
+                .isEqualTo("The actual sessionId does not match the expected sessionId.")
+                .doesNotContain(actual)
+                .doesNotContain(expected);
     }
 }
