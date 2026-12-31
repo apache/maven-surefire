@@ -26,11 +26,12 @@ import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.Set;
 
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Unit test for the surefire instance of temp file manager.
@@ -40,7 +41,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 public class SureFireFileManagerTest {
 
     @Test
-    @Disabled("old not executing tests - to review")
     public void testCreateTempFile() throws IOException {
 
         File tempFile = SureFireFileManager.createTempFile("sfprefix", "sfsuffix");
@@ -49,12 +49,27 @@ public class SureFireFileManagerTest {
 
         File tempDir = tempFile.getParentFile();
         assertThat(tempDir).isDirectory().isWritable();
-        assertThat(tempDir.getName()).startsWith("surefire-").doesNotMatch("[^A-Za-z0-9\\\\-_]");
+        assertThat(tempDir.getName()).startsWith("surefire-").matches("[A-Za-z0-9\\-_]+");
 
         boolean isPosix = FileSystems.getDefault().supportedFileAttributeViews().contains("posix");
         if (isPosix) {
             Set<PosixFilePermission> permissions = Files.getPosixFilePermissions(tempDir.toPath());
-            assertEquals("rwxrwxr-x", PosixFilePermissions.toString(permissions));
+            assertEquals("rwx------", PosixFilePermissions.toString(permissions));
         }
+    }
+
+    @Test
+    public void testDirectoryIsCreatedAgain() {
+        File first = SureFireFileManager.createTempFile("sfprefix", "sfsuffix");
+        File directory = first.getParentFile();
+        for (File file : directory.listFiles()) {
+            assertTrue(file.delete());
+        }
+        assertTrue(directory.delete());
+
+        File second = SureFireFileManager.createTempFile("sfprefix", "sfsuffix");
+
+        assertThat(second).isFile();
+        assertNotEquals(directory, second.getParentFile());
     }
 }

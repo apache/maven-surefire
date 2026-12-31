@@ -175,7 +175,10 @@ public final class TempFileManager {
             }
 
             try {
-                tempFile.createNewFile();
+                if (!tempFile.createNewFile()) {
+                    // the name is taken, also when it is a link to a missing file: try another one
+                    return createTempFile(prefix, suffix);
+                }
             } catch (IOException ex) {
                 throw new UncheckedIOException("Unable to create temporary file " + tempFile.getAbsolutePath(), ex);
             }

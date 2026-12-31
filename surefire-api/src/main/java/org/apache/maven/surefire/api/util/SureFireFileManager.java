@@ -19,6 +19,9 @@
 package org.apache.maven.surefire.api.util;
 
 import java.io.File;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
 import java.util.Objects;
 import java.util.stream.Stream;
 
@@ -30,8 +33,11 @@ import java.util.stream.Stream;
  */
 public final class SureFireFileManager {
 
-    private static TempFileManager instance = create();
+    private static TempFileManager instance;
 
+    /**
+     * Each JVM gets a new directory, which only the current user can access where the file system supports it.
+     */
     private static TempFileManager create() {
         String subDirName = "surefire";
 
@@ -49,12 +55,24 @@ public final class SureFireFileManager {
             subDirName += "-" + userSuffix;
         }
 
-        TempFileManager tfm = TempFileManager.instance(subDirName);
-        tfm.setDeleteOnExit(true);
-        return tfm;
+        File parent = new File(TempFileManager.getJavaIoTmpDir());
+        // may point to a directory that doesn't exist yet
+        parent.mkdirs();
+        try {
+            TempFileManager tfm = TempFileManager.instance(
+                    Files.createTempDirectory(parent.toPath(), subDirName + "-").toFile());
+            tfm.setDeleteOnExit(true);
+            return tfm;
+        } catch (IOException e) {
+            throw new UncheckedIOException("Unable to create temporary directory in " + parent, e);
+        }
     }
 
-    public static File createTempFile(String prefix, String suffix) {
+    public static synchronized File createTempFile(String prefix, String suffix) {
+        // the directory can be gone in a long running JVM, when the system cleans up old temporary files
+        if (instance == null || !instance.getTempDir().isDirectory()) {
+            instance = create();
+        }
         return instance.createTempFile(prefix, suffix);
     }
 }
