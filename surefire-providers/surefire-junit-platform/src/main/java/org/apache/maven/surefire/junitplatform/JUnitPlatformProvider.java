@@ -279,7 +279,9 @@ public class JUnitPlatformProvider extends AbstractProvider {
         TestPlanScannerFilter filter = new TestPlanScannerFilter(launcher, filters);
         ScanResult scanResult = parameters.getScanResult();
         TestsToRun scannedClasses = scanResult.applyFilter(filter, parameters.getTestClassLoader());
-        return parameters.getRunOrderCalculator().orderTestClasses(scannedClasses);
+        return parameters
+                .getRunOrderCalculator()
+                .orderTestClasses(filter.withoutClassesRunByOuterClass(scannedClasses));
     }
 
     private void invokeAllTests(LauncherAdapter launcher, TestsToRun testsToRun, RunListenerAdapter adapter)
