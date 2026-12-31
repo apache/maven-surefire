@@ -19,13 +19,19 @@
 package org.apache.maven.plugin.failsafe;
 
 import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 import org.apache.maven.plugin.failsafe.util.FailsafeSummaryXmlUtils;
 import org.apache.maven.surefire.api.suite.RunResult;
 import org.apache.maven.surefire.api.util.SureFireFileManager;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  *
@@ -87,5 +93,25 @@ class MarshallerUnmarshallerTest {
         assertThat(actual.getSkipped()).isEqualTo(expected.getSkipped());
 
         assertThat(actual.getFailure()).isEqualTo(expected.getFailure());
+    }
+
+    @Test
+    void shouldRejectSummaryWithDoctypeAndExternalEntity(@TempDir Path tempDir) throws Exception {
+        String xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                + "<!DOCTYPE failsafe-summary [<!ENTITY xxe SYSTEM \"file:///etc/passwd\">]>\n"
+                + "<failsafe-summary result=\"255\" timeout=\"false\">\n"
+                + "    <completed>1</completed>\n"
+                + "    <errors>1</errors>\n"
+                + "    <failures>0</failures>\n"
+                + "    <skipped>0</skipped>\n"
+                + "    <flakes>0</flakes>\n"
+                + "    <failureMessage>&xxe;</failureMessage>\n"
+                + "</failsafe-summary>";
+        Path summary = tempDir.resolve("failsafe-summary.xml");
+        Files.write(summary, xml.getBytes(UTF_8));
+
+        assertThatThrownBy(() -> FailsafeSummaryXmlUtils.toRunResult(summary.toFile()))
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("Could not parse");
     }
 }
