@@ -911,4 +911,18 @@ class TestSuiteXmlParserTest {
         assertEquals("it's 'ok'", testCase.getFailureMessage());
         assertEquals("detail 'quoted'", testCase.getFailureDetail());
     }
+
+    @Test
+    void testParseErrorLineUnknownSourceDoesNotBleedIntoNextFrame() {
+        StringBuilder stackTrace = new StringBuilder()
+                .append("java.lang.AssertionError: boom\n")
+                .append("\tat org.acme.MyTest.testSomething(Unknown Source)\n")
+                .append("\tat org.junit.runners.Runner.run(Runner.java:42)\n");
+        assertEquals("", TestSuiteXmlParser.parseErrorLine(stackTrace, "org.acme.MyTest"));
+
+        StringBuilder singleFrameNoColon = new StringBuilder()
+                .append("java.lang.AssertionError: boom\n")
+                .append("\tat org.acme.MyTest.testSomething(Unknown Source)");
+        assertEquals("", TestSuiteXmlParser.parseErrorLine(singleFrameNoColon, "org.acme.MyTest"));
+    }
 }

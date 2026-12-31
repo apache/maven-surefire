@@ -330,10 +330,18 @@ public final class TestSuiteXmlParser extends DefaultHandler {
         int patternStartsAt = indexes[0];
         if (patternStartsAt != -1) {
             int searchFrom = patternStartsAt + (linePatterns[indexes[1]]).length();
-            searchFrom = 1 + currentElement.indexOf(":", searchFrom);
             int searchTo = currentElement.indexOf(")", searchFrom);
-            return isNumeric(currentElement, searchFrom, searchTo)
-                    ? currentElement.substring(searchFrom, searchTo)
+            int newline = currentElement.indexOf("\n", searchFrom);
+            if (searchTo == -1 || (newline != -1 && newline < searchTo)) {
+                return "";
+            }
+            int colonIndex = currentElement.indexOf(":", searchFrom);
+            if (colonIndex == -1 || colonIndex >= searchTo) {
+                return "";
+            }
+            int numberStart = colonIndex + 1;
+            return isNumeric(currentElement, numberStart, searchTo)
+                    ? currentElement.substring(numberStart, searchTo)
                     : "";
         }
         return "";
