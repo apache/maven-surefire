@@ -457,7 +457,11 @@ public class StatelessXmlReporter implements StatelessReportEventListener<Wrappe
     }
 
     private Writer getWriter(WrappedReportEntry testSetReportEntry) throws IOException {
-        File reportFile = getReportFile(testSetReportEntry);
+        String className = testSetReportEntry.getSourceName();
+        File reportFile = getReportFile(phrasedFileName ? testSetReportEntry.getReportSourceName() : className);
+        // skipAfterFailureCount may have left a report under the class name, even with usePhrasedFileName
+        //noinspection ResultOfMethodCallIgnored
+        getReportFile(className).delete();
         File reportDir = reportFile.getParentFile();
         //noinspection ResultOfMethodCallIgnored
         reportFile.delete();
@@ -467,8 +471,8 @@ public class StatelessXmlReporter implements StatelessReportEventListener<Wrappe
         return new OutputStreamWriter(outputStream, UTF_8);
     }
 
-    private File getReportFile(WrappedReportEntry report) {
-        String reportName = "TEST-" + (phrasedFileName ? report.getReportSourceName() : report.getSourceName());
+    private File getReportFile(String sourceName) {
+        String reportName = "TEST-" + sourceName;
         String customizedReportName = isBlank(reportNameSuffix) ? reportName : reportName + "-" + reportNameSuffix;
         return new File(reportsDirectory, stripIllegalFilenameChars(customizedReportName + ".xml"));
     }

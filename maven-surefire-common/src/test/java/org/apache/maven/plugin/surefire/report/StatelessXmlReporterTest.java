@@ -199,6 +199,47 @@ public class StatelessXmlReporterTest {
     }
 
     @Test
+    public void phrasedReportReplacesTheOneNamedAfterTheClass() {
+        // skipAfterFailureCount was reached before these classes, so they have no display name yet
+        phrasedFileReport("pkg.FooTest", null);
+        phrasedFileReport("pkg.FooTest$SlowTest", null);
+
+        phrasedFileReport("pkg.FooTest$SlowTest", "Slow orders");
+        assertThat(reportDir.list()).containsExactlyInAnyOrder("TEST-pkg.FooTest.xml", "TEST-Slow orders.xml");
+
+        phrasedFileReport("pkg.FooTest", "Orders");
+        assertThat(reportDir.list()).containsExactlyInAnyOrder("TEST-Orders.xml", "TEST-Slow orders.xml");
+    }
+
+    private void phrasedFileReport(String className, String displayName) {
+        StatelessXmlReporter reporter = new StatelessXmlReporter(
+                reportDir,
+                null,
+                false,
+                0,
+                new ConcurrentHashMap<>(),
+                XSD,
+                "3.0.2",
+                true,
+                false,
+                false,
+                false,
+                true,
+                true,
+                false);
+        reporter.testSetCompleted(
+                new WrappedReportEntry(
+                        new SimpleReportEntry(NORMAL_RUN, 0L, className, displayName, null, null, 12),
+                        SUCCESS,
+                        1771085631L,
+                        12,
+                        null,
+                        null,
+                        systemProps()),
+                new TestSetStats(false, true));
+    }
+
+    @Test
     public void testAllFieldsSerialized() throws Exception {
         ReportEntry reportEntry =
                 new SimpleReportEntry(NORMAL_RUN, 0L, getClass().getName(), null, TEST_ONE, null, 12);

@@ -824,6 +824,29 @@ public class RunListenerAdapterTest {
     }
 
     @Test
+    public void saysWhyTestsAreSkippedAfterTooManyFailures() throws Exception {
+        CancellationTokenAdapter token = mock(CancellationTokenAdapter.class);
+        adapter.setCancellationToken(token);
+        adapter.executionSkipped(newMethodIdentifier(), "disabled");
+        when(token.isCancelled()).thenReturn(true);
+        adapter.executionSkipped(newMethodIdentifier(), "from JUnit");
+        // what TestNG does
+        TestIdentifier stopped = newMethodIdentifier();
+        adapter.executionStarted(stopped);
+        adapter.executionFinished(stopped, aborted(new TestSkippedException("from TestNG")));
+        // reruns are not stopped
+        adapter.setRunMode(RERUN_TEST_AFTER_FAILURE);
+        adapter.executionSkipped(newMethodIdentifier(), "disabled");
+
+        ArgumentCaptor<ReportEntry> skipped = ArgumentCaptor.forClass(ReportEntry.class);
+        verify(listener, times(3)).testSkipped(skipped.capture());
+        verify(listener).testAssumptionFailure(skipped.capture());
+        assertThat(skipped.getAllValues())
+                .extracting(ReportEntry::getMessage)
+                .containsExactly("disabled", Stoppable.SKIP_MESSAGE, "disabled", Stoppable.SKIP_MESSAGE);
+    }
+
+    @Test
     public void notifiedWithCorrectNamesWhenClassExecutionSkipped() throws Exception {
         EngineDescriptor engineDescriptor = new EngineDescriptor(newId(), "Luke's Plan");
         TestDescriptor classTestDescriptor = newClassDescriptor();

@@ -26,6 +26,11 @@ package org.apache.maven.surefire.api.report;
  */
 @FunctionalInterface
 public interface Stoppable {
+    /**
+     * The skip message of the tests we don't run once {@code skipAfterFailureCount} is reached. {@code runLastFailed}
+     * looks for it in the reports, and the run order statistics keep what they know about such tests.
+     */
+    String SKIP_MESSAGE = "skipAfterFailureCount has been reached";
 
     /**
      * Null object for use when fail-fast behavior is disabled.

@@ -114,6 +114,7 @@ import static org.apache.maven.plugin.surefire.booterclient.ForkNumberBucket.ret
 import static org.apache.maven.plugin.surefire.booterclient.lazytestprovider.TestLessInputStream.TestLessInputStreamBuilder;
 import static org.apache.maven.surefire.api.cli.CommandLineOption.SHOW_ERRORS;
 import static org.apache.maven.surefire.api.report.RunMode.NORMAL_RUN;
+import static org.apache.maven.surefire.api.report.Stoppable.SKIP_MESSAGE;
 import static org.apache.maven.surefire.api.suite.RunResult.SUCCESS;
 import static org.apache.maven.surefire.api.suite.RunResult.failure;
 import static org.apache.maven.surefire.api.suite.RunResult.timeout;
@@ -142,12 +143,6 @@ import static org.apache.maven.surefire.booter.SystemUtils.toJdkHomeFromJre;
  * @author Kristian Rosenvold
  */
 public class ForkStarter {
-    /**
-     * The skip message of a test class whose JVM we didn't start. {@code runLastFailed} looks for it in the reports,
-     * and the run order statistics keep what they know about such a class.
-     */
-    public static final String NOT_STARTED = "skipAfterFailureCount has been reached";
-
     private static final String EXECUTION_EXCEPTION = "ExecutionException";
 
     private static final long PING_IN_SECONDS = 10;
@@ -488,7 +483,7 @@ public class ForkStarter {
                 : ((Class<?>) testSet).getName();
         RunListener listener = reporterFactory.createTestReportListener();
         SimpleReportEntry skipped =
-                SimpleReportEntry.ignored(NORMAL_RUN, 1L, className, null, className, null, NOT_STARTED);
+                SimpleReportEntry.ignored(NORMAL_RUN, 1L, className, null, className, null, SKIP_MESSAGE);
         listener.testSetStarting(skipped);
         listener.testSkipped(skipped);
         listener.testSetCompleted(skipped);

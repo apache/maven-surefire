@@ -60,6 +60,7 @@ import static java.util.stream.Collectors.toList;
 import static org.apache.maven.surefire.api.report.RunMode.RERUN_TEST_AFTER_FAILURE;
 import static org.apache.maven.surefire.api.util.internal.ObjectUtils.systemProps;
 import static org.apache.maven.surefire.shared.lang3.StringUtils.isNotBlank;
+import static org.junit.platform.engine.TestExecutionResult.Status.ABORTED;
 import static org.junit.platform.engine.TestExecutionResult.Status.SUCCESSFUL;
 
 /**
@@ -101,10 +102,18 @@ final class RunListenerAdapter implements TestExecutionListener, TestOutputRecei
     private final Stoppable stoppable;
     private volatile TestPlan testPlan;
     private volatile RunMode runMode;
+    private volatile CancellationTokenAdapter cancellationToken;
 
     RunListenerAdapter(TestReportListener<TestOutputReportEntry> runListener, Stoppable stoppable) {
         this.runListener = runListener;
         this.stoppable = stoppable;
+    }
+
+    /**
+     * @param cancellationToken what stops the tests after too many failures, {@code null} if JUnit can't do that
+     */
+    void setCancellationToken(CancellationTokenAdapter cancellationToken) {
+        this.cancellationToken = cancellationToken;
     }
 
     @Override
@@ -439,10 +448,17 @@ final class RunListenerAdapter implements TestExecutionListener, TestOutputRecei
         if (isTestSet) {
             runListener.testSetStarting(report);
         }
-        reportSkipped(testIdentifier, reason);
+        reportSkipped(testIdentifier, isStopped() ? Stoppable.SKIP_MESSAGE : reason);
         if (isTestSet) {
             runListener.testSetCompleted(report);
         }
+    }
+
+    /**
+     * Whether Surefire stopped the tests after too many failures. The reruns of failed tests are not stopped.
+     */
+    private boolean isStopped() {
+        return runMode == RunMode.NORMAL_RUN && cancellationToken != null && cancellationToken.isCancelled();
     }
 
     /**
@@ -549,7 +565,10 @@ final class RunListenerAdapter implements TestExecutionListener, TestOutputRecei
 
     private SimpleReportEntry createReportEntry(
             TestIdentifier testIdentifier, TestExecutionResult testExecutionResult, Integer elapsedTime) {
-        return createReportEntry(testIdentifier, testExecutionResult, emptyMap(), null, elapsedTime);
+        // TestNG aborts the tests it doesn't run any more
+        boolean aborted = testExecutionResult != null && testExecutionResult.getStatus() == ABORTED;
+        String reason = aborted && isStopped() ? Stoppable.SKIP_MESSAGE : null;
+        return createReportEntry(testIdentifier, testExecutionResult, emptyMap(), reason, elapsedTime);
     }
 
     private SimpleReportEntry createReportEntry(

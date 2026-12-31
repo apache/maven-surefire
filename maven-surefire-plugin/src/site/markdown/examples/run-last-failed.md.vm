@@ -48,7 +48,8 @@ The previous build is read from the XML reports in `reportsDirectory`, so **don'
 - Whole test classes that didn't finish because the previous build stopped early: a crashed or killed forked JVM,
   a `forkedProcessTimeoutInSeconds` timeout, or Maven itself being stopped. Tests that never had a chance to run
   get their turn.
-- With `reuseForks=false`, test classes that weren't started because `skipAfterFailureCount` was reached.
+- Whole test classes with tests that were skipped because `skipAfterFailureCount` was reached. This needs JUnit
+  Platform 6.0.0 or newer, or `reuseForks=false`.
 
 If the previous build had no failures, no tests run and the plugin says so. If there are no reports yet,
 for instance right after `clean`, all tests run as usual.
