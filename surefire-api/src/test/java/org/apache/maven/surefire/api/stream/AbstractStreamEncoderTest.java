@@ -338,6 +338,14 @@ public class AbstractStreamEncoderTest {
         assertThat(channel.write).isTrue();
     }
 
+    @Test
+    public void shouldNotTruncateStringAtLoneSurrogate() {
+        Encoder streamEncoder = new Encoder(new DummyChannel());
+        ByteBuffer frame = ByteBuffer.allocate(256);
+        streamEncoder.encodeString(streamEncoder.newCharsetEncoder(), frame, "before \ud800 after");
+        assertThat(toString(frame)).contains("before ").contains(" after");
+    }
+
     private static String toString(ByteBuffer frame) {
         ByteArrayOutputStream os = new ByteArrayOutputStream();
         ((Buffer) frame).flip();
